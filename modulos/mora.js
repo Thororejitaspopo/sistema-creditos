@@ -309,13 +309,32 @@ window.aplicarMoraSobreCapital = async function(idCredito, cantidadASumar, saldo
             else if (frecuencia.includes('mensual')) diasExtension = 30;
         }
         
-        // Tomamos el día de HOY como punto de partida para el castigo
-        let fechaBase = new Date(); 
-        fechaBase.setHours(0,0,0,0);
-        
-        // Disparamos la nueva fecha hacia el futuro según la regla
-        fechaBase.setDate(fechaBase.getDate() + diasExtension);
+   // 🛡️ Tomamos la fecha de vencimiento real del contrato (no la de hoy)
+        const fechaEmi = new Date(credito.fecha_emision);
+        fechaEmi.setHours(0, 0, 0, 0);
 
+        let fechaBase;
+        if (credito.fecha_vencimiento_actual) {
+            const partes = credito.fecha_vencimiento_actual.split('-');
+            fechaBase = new Date(partes[0], partes[1] - 1, partes[2]);
+            fechaBase.setHours(0, 0, 0, 0);
+        }
+
+        // Si no tiene fecha de vencimiento guardada o está dañada (anterior a la emisión), la calculamos desde la emisión
+        if (!fechaBase || isNaN(fechaBase.getTime()) || fechaBase <= fechaEmi) {
+            fechaBase = new Date(fechaEmi);
+            if (frecuencia.includes('mensual')) fechaBase.setMonth(fechaBase.getMonth() + numeroCuotas);
+            else if (frecuencia.includes('quincenal')) fechaBase.setDate(fechaBase.getDate() + (numeroCuotas * 15));
+            else if (frecuencia.includes('semanal')) fechaBase.setDate(fechaBase.getDate() + (numeroCuotas * 7));
+            else fechaBase.setDate(fechaBase.getDate() + numeroCuotas);
+        }
+
+        // Sumamos el nuevo periodo desde ese vencimiento original
+        if (frecuencia.includes('mensual')) {
+            fechaBase.setMonth(fechaBase.getMonth() + 1);
+        } else {
+            fechaBase.setDate(fechaBase.getDate() + diasExtension);
+        }
         const año = fechaBase.getFullYear(); 
         const mes = String(fechaBase.getMonth() + 1).padStart(2, '0'); 
         const dia = String(fechaBase.getDate()).padStart(2, '0'); 
@@ -1242,12 +1261,28 @@ window.verHistorialMoras = async function(idCredito, nombreCliente) {
     }
 };
 // =========================================================================
-// ⚙️ PANEL VISUAL DE SANCIONES Y CONEXIÓN A BASE DE DATOS
+// ⚙️ PANEL VISUAL DE SANCIONES (BLINDADO CON TASA ORIGINAL DESDE SUPABASE)
 // =========================================================================
-window.abrirPanelSancion = function(idCredito, nombreCliente, capital, total, saldo, tasaOriginal, estadoActual, etiquetaCRE, refBancaria) {
+window.abrirPanelSancion = async function(idCredito, nombreCliente, capital, total, saldo, tasaOriginal, estadoActual, etiquetaCRE, refBancaria) {
     const capitalNum = parseFloat(capital) || 1;
     const saldoNum = parseFloat(saldo) || 0; 
-    const interesPorcentaje = parseFloat(tasaOriginal) || 20;
+    let interesPorcentaje = parseFloat(tasaOriginal) || 20;
+
+    // 🛡️ BLINDAJE: Consultamos siempre la tasa real del contrato directo en Supabase
+    try {
+        const { data: credReal } = await supabaseClient
+            .from('creditos')
+            .select('tasa_interes')
+            .eq('id', idCredito)
+            .single();
+
+        if (credReal && credReal.tasa_interes !== null && credReal.tasa_interes !== undefined) {
+            interesPorcentaje = parseFloat(credReal.tasa_interes);
+        }
+    } catch (err) {
+        console.warn("⚠️ No se pudo verificar tasa_interes en BD, usando respaldo:", err);
+    }
+
     const esCongelado = estadoActual === 'congelado';
     
     const multaSobreCapital = capitalNum * (interesPorcentaje / 100);
@@ -1257,7 +1292,6 @@ window.abrirPanelSancion = function(idCredito, nombreCliente, capital, total, sa
     const modalPrevio = document.getElementById(modalId);
     if (modalPrevio) modalPrevio.remove();
 
-    // 📲 EL NUEVO BOTÓN DE AVISO DE GRACIA (SMS INTERNACIONAL) - CORREGIDO
     const btnAvisoGraciaHTML = esCongelado
         ? `<button disabled style="padding: 12px; background: #fef08a; color: #a16207; border: none; border-radius: 8px; font-weight: bold; cursor: not-allowed; display: flex; justify-content: space-between; align-items: center;"><span>📱 Enviar Aviso SMS (BLOQUEADO)</span></button>`
         : `<button onclick="enviarAvisoGraciaSMS(${idCredito}, '${nombreCliente.replace(/'/g, "\\'")}', ${saldoNum}, '${etiquetaCRE}', '${refBancaria}')" style="padding: 12px; background: #eab308; color: #422006; border: none; border-radius: 8px; font-weight: bold; cursor: pointer; display: flex; justify-content: space-between; align-items: center; box-shadow: 0 4px 6px rgba(234, 179, 8, 0.2); transition: 0.2s;" onmouseover="this.style.background='#ca8a04'" onmouseout="this.style.background='#eab308'"><span>📱 Enviar Aviso SMS</span><span style="background: rgba(255,255,255,0.4); padding: 3px 8px; border-radius: 4px; font-size: 11px;">Periodo de Gracia</span></button>`;
