@@ -159,10 +159,28 @@ window.cargarTablaGestionMoraMovil = async function() {
 // =========================================================================
 // 2. PANEL MODAL DE RESOLUCIÓN DE CARTERA (IDÉNTICO A PC)
 // =========================================================================
-window.abrirPanelSancionMovil = function(idCredito, nombreCliente, capital, total, saldo, tasaOriginal, estadoActual, etiquetaCRE, refBancaria) {
+window.abrirPanelSancionMovil = async function(idCredito, nombreCliente, capital, total, saldo, tasaOriginal, estadoActual, etiquetaCRE, refBancaria) {
     const capitalNum = parseFloat(capital) || 1;
     const saldoNum = parseFloat(saldo) || 0;
-    const interesPorcentaje = parseFloat(tasaOriginal) || 20;
+    let interesPorcentaje = parseFloat(tasaOriginal) || 20;
+
+    // 🛡️ BLINDAJE: Consultamos siempre la tasa real del contrato directo en Supabase
+    try {
+        const supa = window.supabaseClient;
+        if (supa) {
+            const { data: credReal } = await supa
+                .from('creditos')
+                .select('tasa_interes')
+                .eq('id', idCredito)
+                .single();
+
+            if (credReal && credReal.tasa_interes !== null && credReal.tasa_interes !== undefined) {
+                interesPorcentaje = parseFloat(credReal.tasa_interes);
+            }
+        }
+    } catch (err) {
+        console.warn("⚠️ No se pudo verificar tasa_interes en BD (Móvil), usando respaldo:", err);
+    }
     const esCongelado = estadoActual === 'congelado';
 
     const multaSobreCapital = capitalNum * (interesPorcentaje / 100);
@@ -300,8 +318,32 @@ async function ejecutarMoraManualMovil(tipo, idCredito, cantidadASumar, saldoAct
             else if (frecuencia.includes('mensual')) diasExtension = 30;
         }
 
-        const fechaBase = new Date(); fechaBase.setHours(0, 0, 0, 0);
-        fechaBase.setDate(fechaBase.getDate() + diasExtension);
+       // 🛡️ Tomamos la fecha de vencimiento real del contrato (no la de hoy)
+        const fechaEmi = new Date(credito.fecha_emision);
+        fechaEmi.setHours(0, 0, 0, 0);
+
+        let fechaBase;
+        if (credito.fecha_vencimiento_actual) {
+            const partes = credito.fecha_vencimiento_actual.split('-');
+            fechaBase = new Date(partes[0], partes[1] - 1, partes[2]);
+            fechaBase.setHours(0, 0, 0, 0);
+        }
+
+        // Si no tiene fecha de vencimiento guardada o está dañada (anterior a la emisión), la calculamos desde la emisión
+        if (!fechaBase || isNaN(fechaBase.getTime()) || fechaBase <= fechaEmi) {
+            fechaBase = new Date(fechaEmi);
+            if (frecuencia.includes('mensual')) fechaBase.setMonth(fechaBase.getMonth() + numeroCuotas);
+            else if (frecuencia.includes('quincenal')) fechaBase.setDate(fechaBase.getDate() + (numeroCuotas * 15));
+            else if (frecuencia.includes('semanal')) fechaBase.setDate(fechaBase.getDate() + (numeroCuotas * 7));
+            else fechaBase.setDate(fechaBase.getDate() + numeroCuotas);
+        }
+
+        // Sumamos el nuevo periodo desde ese vencimiento original
+        if (frecuencia.includes('mensual')) {
+            fechaBase.setMonth(fechaBase.getMonth() + 1);
+        } else {
+            fechaBase.setDate(fechaBase.getDate() + diasExtension);
+        }
         const año = fechaBase.getFullYear(), mes = String(fechaBase.getMonth() + 1).padStart(2, '0'), dia = String(fechaBase.getDate()).padStart(2, '0');
         const nuevaFechaVencimiento = `${año}-${mes}-${dia}`;
 
