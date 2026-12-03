@@ -344,6 +344,16 @@ async function ejecutarMoraManualMovil(tipo, idCredito, cantidadASumar, saldoAct
         } else {
             fechaBase.setDate(fechaBase.getDate() + diasExtension);
         }
+        // 🛡️ Garantizar que la nueva fecha sea futura para que salga de Alertas de Cartera en el 1er clic
+     const hoyCheck = new Date();
+     hoyCheck.setHours(0, 0, 0, 0);
+     while (fechaBase <= hoyCheck) {
+         if (frecuencia.includes('mensual')) {
+             fechaBase.setMonth(fechaBase.getMonth() + 1);
+         } else {
+             fechaBase.setDate(fechaBase.getDate() + diasExtension);
+         }
+     }
         const año = fechaBase.getFullYear(), mes = String(fechaBase.getMonth() + 1).padStart(2, '0'), dia = String(fechaBase.getDate()).padStart(2, '0');
         const nuevaFechaVencimiento = `${año}-${mes}-${dia}`;
 
