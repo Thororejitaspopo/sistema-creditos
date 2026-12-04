@@ -3,19 +3,22 @@
 // Archivo: modulos_movil/matriz_movil.js
 // =========================================================
 
-function filtrarListaMovil(idContenedor, textoBusqueda) {
+window.filtrarListaMovil = function(idContenedor, textoBusqueda) {
     const contenedor = document.getElementById(idContenedor);
     if (!contenedor) return;
     const tarjetas = contenedor.children;
-    const busquedaUpper = textoBusqueda.toUpperCase().trim();
+    const limpiar = (txt) => txt.toUpperCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+    const busquedaLimpia = limpiar(textoBusqueda.trim());
+
     for (let i = 0; i < tarjetas.length; i++) {
         const tarjeta = tarjetas[i];
-        if (tarjeta.innerText.includes('⏳') || tarjeta.innerText.includes('✅')) continue;
-        if (tarjeta.style) {
-            tarjeta.style.display = tarjeta.innerText.toUpperCase().includes(busquedaUpper) ? 'block' : 'none';
-        }
+        // Solo filtramos las tarjetas reales de clientes
+        if (!tarjeta.classList.contains('tarjeta-ruta-dia') && !tarjeta.classList.contains('tarjeta-alerta-movil')) continue;
+        
+        const textoTarjeta = limpiar(tarjeta.innerText || '');
+        tarjeta.style.display = textoTarjeta.includes(busquedaLimpia) ? 'block' : 'none';
     }
-}
+};
 
 async function cargarMatrizGlobalMovil() {
     console.log("Iniciando Matriz Gerencial (Cerebro Clonado y Diseño VIP)...");
