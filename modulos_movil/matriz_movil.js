@@ -12,12 +12,15 @@ window.filtrarListaMovil = function(idContenedor, textoBusqueda) {
 
     for (let i = 0; i < tarjetas.length; i++) {
         const tarjeta = tarjetas[i];
-        // Solo filtramos las tarjetas reales de clientes
         if (!tarjeta.classList.contains('tarjeta-ruta-dia') && !tarjeta.classList.contains('tarjeta-alerta-movil')) continue;
         
         const textoTarjeta = limpiar(tarjeta.innerText || '');
         tarjeta.style.display = textoTarjeta.includes(busquedaLimpia) ? 'block' : 'none';
     }
+
+    // Regresar siempre al primer cliente al buscar o borrar
+    contenedor.scrollLeft = 0;
+    contenedor.scrollTop = 0;
 };
 
 async function cargarMatrizGlobalMovil() {
@@ -204,7 +207,9 @@ rutaCobroDia.push({...baseData, montoSugerido: montoSug, cuotasAcumuladas: cuota
         document.getElementById('lbl-meta-hoy').innerText = `$${metaHoy.toFixed(2)}`;
 
         // RENDER RUTA DE COBRO (DISEÑO VIP DE ESCRITORIO)
-        document.getElementById('contador-ruta').innerText = `${rutaCobroDia.length} Visita(s)`;
+       // RENDER RUTA DE COBRO (DISEÑO VIP DE ESCRITORIO)
+rutaCobroDia.sort((a, b) => a.nombre.localeCompare(b.nombre));
+document.getElementById('contador-ruta').innerText = `${rutaCobroDia.length} Visita(s)`;
         if (rutaCobroDia.length > 0) {
             divRuta.innerHTML = rutaCobroDia.map(r => {
                 let colorFondo = "#ffffff", colorBorde = "#10b981", alertaStr = "", deudaStr = "", txtCuota = `<span style="font-weight: 900; font-size: 16px; color: #047857;">$${r.montoSugerido.toFixed(2)}</span>`;

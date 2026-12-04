@@ -352,11 +352,7 @@ window.despertarRobotDashboard = async function() {
                 document.getElementById('contador-alertas').innerText = `${alertasVencimiento.length} Vencido(s)`;
             }
 
-            alertasVencimiento.sort((a, b) => {
-                if (a.nombre < b.nombre) return -1;
-                if (a.nombre > b.nombre) return 1;
-                return b.diasAtraso - a.diasAtraso;
-            });
+           alertasVencimiento.sort((a, b) => b.diasAtraso - a.diasAtraso);
 
             let htmlAlertas = '';
             if (alertasVencimiento.length > 0) {
@@ -453,18 +449,21 @@ window.despertarRobotDashboard = async function() {
 window.filtrarAlertasDash = function() {
     const textoInput = document.getElementById('buscador-alertas');
     if (!textoInput) return;
-    
-    const texto = textoInput.value.toUpperCase();
+
+    const limpiar = (txt) => txt.toUpperCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+    const texto = limpiar(textoInput.value.trim());
     const tarjetas = document.querySelectorAll('.tarjeta-alerta-vencimiento');
-    
+
     tarjetas.forEach(tarjeta => {
-        const nombre = tarjeta.getAttribute('data-nombre') || "";
-        if (nombre.includes(texto)) {
-            tarjeta.style.display = 'block';
-        } else {
-            tarjeta.style.display = 'none';
-        }
+        const nombre = limpiar(tarjeta.getAttribute('data-nombre') || "");
+        tarjeta.style.display = nombre.includes(texto) ? 'block' : 'none';
     });
+
+    const contenedor = document.getElementById('dash-lista-vencimientos');
+    if (contenedor) {
+        contenedor.scrollTop = 0;
+        contenedor.scrollLeft = 0;
+    }
 };
 
 // Auto-ejecutar cuando se carga la página por primera vez
@@ -535,18 +534,21 @@ document.addEventListener('DOMContentLoaded', () => {
 window.filtrarRutaDash = function() {
     const textoInput = document.getElementById('buscador-ruta');
     if (!textoInput) return;
-    
-    const texto = textoInput.value.toUpperCase();
+
+    const limpiar = (txt) => txt.toUpperCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+    const texto = limpiar(textoInput.value.trim());
     const tarjetas = document.querySelectorAll('.tarjeta-ruta-dia');
-    
+
     tarjetas.forEach(tarjeta => {
-        const nombre = tarjeta.getAttribute('data-nombre') || "";
-        if (nombre.includes(texto)) {
-            tarjeta.style.display = 'block';
-        } else {
-            tarjeta.style.display = 'none';
-        }
+        const nombre = limpiar(tarjeta.getAttribute('data-nombre') || "");
+        tarjeta.style.display = nombre.includes(texto) ? 'block' : 'none';
     });
+
+    const contenedor = document.getElementById('contenedor-ruta-dia');
+    if (contenedor) {
+        contenedor.scrollTop = 0;
+        contenedor.scrollLeft = 0;
+    }
 };
 
 // =========================================================================
@@ -635,7 +637,11 @@ window.cargarRutaCobroDia = async function() {
             return;
         }
 
-        if (contador) contador.innerText = `${clientesDeHoy.length} Visita(s)`;
+        clientesDeHoy.sort((a, b) => {
+            const nomA = `${a.clientes?.nombres || ''} ${a.clientes?.apellidos || ''}`.trim().toUpperCase();
+            const nomB = `${b.clientes?.nombres || ''} ${b.clientes?.apellidos || ''}`.trim().toUpperCase();
+            return nomA.localeCompare(nomB);
+        });
 
         let htmlTarjetas = '';
 
