@@ -636,12 +636,13 @@ window.cargarRutaCobroDia = async function() {
             if (contador) contador.innerText = "0 Visitas";
             return;
         }
-
-        clientesDeHoy.sort((a, b) => {
+            clientesDeHoy.sort((a, b) => {
             const nomA = `${a.clientes?.nombres || ''} ${a.clientes?.apellidos || ''}`.trim().toUpperCase();
             const nomB = `${b.clientes?.nombres || ''} ${b.clientes?.apellidos || ''}`.trim().toUpperCase();
             return nomA.localeCompare(nomB);
         });
+
+        if (contador) contador.innerText = `${clientesDeHoy.length} Visita(s)`;
 
         let htmlTarjetas = '';
 
