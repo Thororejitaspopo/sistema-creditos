@@ -2223,3 +2223,41 @@ async function enviarResumenSMS() {
 
     alert("✅ Resumen SMS enviado a: " + numeroCliente + "\n👮‍♂️ Copia de auditoría enviada al Gerente.");
 }
+
+
+// =========================================================================
+// 🔄 BOTÓN REFRESCAR MÓDULO DE RECAUDACIÓN (LIMPIA Y ACTUALIZA CARTERA)
+// =========================================================================
+window.refrescarModuloPagos = async function() {
+    // 1. Limpiamos la memoria del cliente actual
+    creditoSeleccionadoCobro = null;
+    abonosClienteActual = [];
+    listaCreditosActivosCliente = [];
+    paginaActualAbonos = 1;
+    interesYaPagado = 0;
+    interesTotalPactado = 0;
+
+    // 2. Ocultamos los paneles activos y mostramos la pantalla limpia de inicio
+    const panelActivo = document.getElementById('panel-recaudacion-activo');
+    const panelMulti = document.getElementById('contenedor-multicredito');
+    const msgEspera = document.getElementById('recaudacion-espera-msg');
+
+    if (panelActivo) panelActivo.style.display = 'none';
+    if (panelMulti) panelMulti.style.display = 'none';
+    if (msgEspera) msgEspera.style.display = 'block';
+
+    // 3. Limpiamos campos de cobro y transferencia
+    if (document.getElementById('monto-cobro-input')) document.getElementById('monto-cobro-input').value = '';
+    if (document.getElementById('select-banco')) document.getElementById('select-banco').value = '';
+    if (document.getElementById('input-referencia')) document.getElementById('input-referencia').value = '';
+    if (document.getElementById('input-detalles-banco')) document.getElementById('input-detalles-banco').value = '';
+    if (typeof cambiarMetodoPago === 'function') cambiarMetodoPago('efectivo');
+
+    // 4. Regresamos el filtro a "TODOS LOS SECTORES" y recargamos la lista actualizada desde Supabase
+    const filtroSector = document.getElementById('filtro-sector-recaudacion');
+    if (filtroSector) filtroSector.value = '';
+
+    if (typeof cargarDropdownClientes === 'function') {
+        await cargarDropdownClientes();
+    }
+};

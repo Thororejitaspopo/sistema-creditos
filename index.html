@@ -620,13 +620,18 @@ window.iniciarSesionAlpha = async function() {
 <div id="mod-pagos" class="modulo-contenido">
     <div style="padding: 20px; background: #f8fafc; border-radius: 12px; width: 100%; max-width: 100%; box-sizing: border-box;">
         
-        <div style="margin-bottom: 25px; border-bottom: 2px solid #e2e8f0; padding-bottom: 15px;">
-            <h2 style="color: #0f172a; margin: 0; font-size: 22px; font-weight: 700; display: flex; align-items: center; gap: 10px;">
-                💰 Módulo de Recaudación de Abonos
-            </h2>
-            <p style="color: #64748b; margin: 5px 0 0 0; font-size: 14px;">
-                Ingreso rápido de cobros diarios con enrutamiento inteligente de capital y utilidades.
-            </p>
+       <div style="margin-bottom: 25px; border-bottom: 2px solid #e2e8f0; padding-bottom: 15px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+            <div>
+                <h2 style="color: #0f172a; margin: 0; font-size: 22px; font-weight: 700; display: flex; align-items: center; gap: 10px;">
+                    💰 Módulo de Recaudación de Abonos
+                </h2>
+                <p style="color: #64748b; margin: 5px 0 0 0; font-size: 14px;">
+                    Ingreso rápido de cobros diarios con enrutamiento inteligente de capital y utilidades.
+                </p>
+            </div>
+            <button onclick="refrescarModuloPagos()" style="padding: 10px 18px; background: #0f172a; color: white; border: none; border-radius: 8px; font-weight: bold; font-size: 13px; cursor: pointer; display: flex; align-items: center; gap: 6px; box-shadow: 0 2px 4px rgba(0,0,0,0.1);" onmouseover="this.style.background='#1e293b'" onmouseout="this.style.background='#0f172a'">
+                🔄 Refrescar
+            </button>
         </div>
 
         <div style="background: white; border: 1px solid #e2e8f0; padding: 20px; border-radius: 10px; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.05); margin-bottom: 20px; box-sizing: border-box;">
@@ -659,7 +664,7 @@ window.iniciarSesionAlpha = async function() {
                 <select id="selector-multicredito" 
     style="width: 100%; padding: 12px; border: 2px solid #3b82f6; border-radius: 6px; font-size: 14px; font-weight: bold; outline: none; background: #eff6ff; cursor: pointer;" 
     onchange="cargarEstadoCuentaCredito(this.value)">
-</select>
+    </select>
             </div>
         </div>
 
@@ -681,7 +686,7 @@ window.iniciarSesionAlpha = async function() {
         <p style="margin: 6px 0; font-size: 13px; color: #475569;">🔢 N° de Cuotas: <strong style="color: #0f172a; float: right;" id="lbl-recaudacion-num-cuotas">--</strong></p>
         <p style="margin: 6px 0; font-size: 14px; color: #475569; font-weight: bold; border-top: 1px solid #f1f5f9; padding-top: 8px;">📉 Saldo Neto Pendiente: <strong style="color: #ef4444; font-size: 16px; float: right;" id="lbl-recaudacion-saldo">$0.00</strong></p>
     </div>
-</div>
+    </div>
 
                     <div style="width: 100%; background: white; border: 1px solid #e2e8f0; padding: 20px; border-radius: 10px; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.05); box-sizing: border-box;">
                         <h4 style="margin: 0 0 15px 0; color: #0f172a; font-size: 15px; font-weight: 700;">📥 Registro de Cobro Efectivo</h4>
@@ -774,7 +779,7 @@ window.iniciarSesionAlpha = async function() {
         </div>
 
     </div>
-</div>
+    </div>
         
         
         
@@ -838,7 +843,7 @@ window.iniciarSesionAlpha = async function() {
         </div>
 
     </div>
-</div>
+    </div>
         <div id="mod-capital" class="modulo-contenido">
             <h2>💰 Control y Gestión de Capital</h2>
             <p class="subtitulo">Inyección de fondos, distribución de cajas y saldos en vivo.</p>
@@ -847,12 +852,12 @@ window.iniciarSesionAlpha = async function() {
                 <div class="tarjeta-saldo" onclick="filtrarHistorial('MATRIZ')" style="flex: 1; background: #1e293b; padding: 15px; border-radius: 8px; border-left: 5px solid #10b981; cursor: pointer;">
     <span style="color: #94a3b8; font-size: 13px; font-weight: bold;">EFECTIVO MATRIZ</span>
     <h3 id="saldo-efectivo-txt" style="margin: 5px 0 0 0; color: #10b981; font-size: 24px;">$0.00</h3>
-</div>
+    </div>
 
-<div class="tarjeta-saldo" onclick="filtrarHistorial('BANCO')" style="flex: 1; background: #1e293b; padding: 15px; border-radius: 8px; border-left: 5px solid #3b82f6; cursor: pointer;">
+    <div class="tarjeta-saldo" onclick="filtrarHistorial('BANCO')" style="flex: 1; background: #1e293b; padding: 15px; border-radius: 8px; border-left: 5px solid #3b82f6; cursor: pointer;">
     <span style="color: #94a3b8; font-size: 13px; font-weight: bold;">BANCOS TOTAL</span>
     <h3 id="saldo-bancos-txt" style="margin: 5px 0 0 0; color: #3b82f6; font-size: 24px;">$0.00</h3>
-</div>
+    </div>
                 <div class="tarjeta-saldo" style="flex: 1; background: #1e293b; padding: 15px; border-radius: 8px; border-left: 5px solid #f59e0b;">
                     <span style="color: #94a3b8; font-size: 13px; font-weight: bold;">CAPITAL GENERAL (SISTEMA)</span>
                     <h3 id="saldo-general-txt" style="margin: 5px 0 0 0; color: #f59e0b; font-size: 24px;">$0.00</h3>
@@ -894,7 +899,7 @@ window.iniciarSesionAlpha = async function() {
             </div>
 
             <!-- ⏱️ BARRA BLANCA DE FILTRO DE TIEMPO -->
-<div style="background: white; border: 1px solid #cbd5e1; border-radius: 12px; padding: 15px 25px; margin-bottom: 20px; display: flex; justify-content: space-between; align-items: center; box-shadow: 0 2px 4px rgba(0,0,0,0.02);">
+    <div style="background: white; border: 1px solid #cbd5e1; border-radius: 12px; padding: 15px 25px; margin-bottom: 20px; display: flex; justify-content: space-between; align-items: center; box-shadow: 0 2px 4px rgba(0,0,0,0.02);">
     <div style="display: flex; align-items: center; gap: 10px;">
         <span style="font-size: 20px;">⏱️</span>
         <strong style="color: #334155; font-size: 14px;">Filtro de Tiempo:</strong>
@@ -911,9 +916,9 @@ window.iniciarSesionAlpha = async function() {
             <span style="font-size: 14px;">🔄</span> Sincronizar
         </button>
     </div>
-</div>
-<!-- 📊 CAJA OSCURA DEL HISTORIAL -->
-<div style="background: #111827; padding: 20px; border-radius: 8px; border: 1px solid #374151; margin-bottom: 25px;">
+    </div>
+    <!-- 📊 CAJA OSCURA DEL HISTORIAL -->
+    <div style="background: #111827; padding: 20px; border-radius: 8px; border: 1px solid #374151; margin-bottom: 25px;">
     
     <h3 style="margin-top: 0; color: #f3f4f6; border-bottom: 1px solid #374151; padding-bottom: 10px; display: flex; align-items: center; gap: 10px;">
         📊 Historial de Auditoría
