@@ -38,7 +38,12 @@
             vistaModulos.style.display = 'block';
             
             vistaModulos.innerHTML = `
-                <div class="seccion-titulo" style="margin-top: 25px;">💵 Registrar Cobro</div>
+               <div class="seccion-titulo" style="margin-top: 25px; display: flex; justify-content: space-between; align-items: center;">
+                    <span>💵 Registrar Cobro</span>
+                    <button onclick="refrescarModuloPagosMovil()" style="padding: 8px 14px; background: #0f172a; color: white; border: none; border-radius: 8px; font-weight: bold; font-size: 12px; cursor: pointer; display: flex; align-items: center; gap: 5px; box-shadow: 0 2px 4px rgba(0,0,0,0.1);">
+                        🔄 Refrescar
+                    </button>
+                </div>
 
                 <div style="background: white; border: 1px solid #e2e8f0; border-radius: 16px; margin: 0 20px 15px 20px; text-align: left; padding: 15px; box-shadow: 0 4px 10px rgba(0,0,0,0.03);">
                     <label style="font-size: 12px; font-weight: bold; color: var(--texto-claro); margin-bottom: 8px; display: block;">1. Seleccionar Cliente</label>
@@ -2504,3 +2509,43 @@ async function reenviarReciboAbono(idAbono) {
             window.location.href = 'index.html'; 
         }
     }
+
+    // =========================================================
+// 🔄 BOTÓN REFRESCAR MÓDULO DE COBROS (MÓVIL)
+// =========================================================
+window.refrescarModuloPagosMovil = async function() {
+    // 1. Limpiamos la memoria del cliente actual
+    window.creditoSeleccionadoCobro = null;
+    window.listaCreditosActivosCliente = [];
+    windowPagosGlobal = [];
+    windowInteresTotalPactado = 0;
+    windowInteresYaPagado = 0;
+    abonosClienteActual = [];
+    paginaActualAbonos = 1;
+
+    // 2. Ocultamos paneles activos y mostramos la pantalla limpia de inicio
+    const panelActivo = document.getElementById('panel-recaudacion-activo');
+    const panelMulti = document.getElementById('contenedor-multicredito');
+    const msgEspera = document.getElementById('recaudacion-espera-msg');
+
+    if (panelActivo) panelActivo.style.display = 'none';
+    if (panelMulti) panelMulti.style.display = 'none';
+    if (msgEspera) msgEspera.style.display = 'block';
+
+    // 3. Limpiamos campos de cobro y transferencia
+    if (document.getElementById('monto-cobro-input')) document.getElementById('monto-cobro-input').value = '';
+    if (document.getElementById('select-banco')) document.getElementById('select-banco').value = '';
+    if (document.getElementById('input-referencia')) document.getElementById('input-referencia').value = '';
+    if (document.getElementById('input-detalles-banco')) document.getElementById('input-detalles-banco').value = '';
+    if (typeof cambiarMetodoPago === 'function') cambiarMetodoPago('efectivo');
+
+    // 4. Regresamos el filtro a "TODOS LOS SECTORES" y recargamos clientes desde Supabase
+    const filtroSector = document.getElementById('filtro-sector-recaudacion');
+    if (filtroSector) filtroSector.value = '';
+
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+
+    if (typeof cargarListaClientesMovil === 'function') {
+        await cargarListaClientesMovil();
+    }
+};
