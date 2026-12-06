@@ -1450,11 +1450,16 @@ let alertaCongelado = c.estado === 'congelado' ? ' [🧊 CONGELADO]' : '';
             cajaBanderas.innerHTML = ''; 
         }
 
-        document.getElementById('monto-cobro-input').value = cuotaFinal.toFixed(2);
+let montoSugerido = cuotaFinal;
+        if (saldoFinalMora < montoSugerido) {
+            montoSugerido = saldoFinalMora > 0 ? saldoFinalMora : 0;
+        }
+
+        document.getElementById('monto-cobro-input').value = montoSugerido.toFixed(2);
         document.getElementById('recaudacion-espera-msg').style.display = 'none';
         document.getElementById('panel-recaudacion-activo').style.display = 'block';
 
-        simularEnrutamientoFlujo(cuotaFinal);
+        simularEnrutamientoFlujo(montoSugerido);
         
         paginaActualAbonos = 1;
         cargarHistorialMovil(idCredito);

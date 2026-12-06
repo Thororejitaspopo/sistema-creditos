@@ -454,6 +454,9 @@ if (elCuotas) {
     if (frecuenciaFinal.includes('MENSUAL') && numeroCuotasOriginales === 1) {
         cajonSugerido = saldoFinalMora;
     }
+    if (saldoFinalMora < cajonSugerido) {
+        cajonSugerido = saldoFinalMora > 0 ? saldoFinalMora : 0;
+    }
     
     document.getElementById('monto-cobro-input').value = cajonSugerido.toFixed(2);
     
