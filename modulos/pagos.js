@@ -177,7 +177,8 @@ async function buscarCreditoParaCobro() {
                 let saldoNeto = (parseFloat(c.total_pagar) || 0) - totalPagadoHastaHoy;
                 if (saldoNeto < 0) saldoNeto = 0; // Para que no salgan saldos negativos si pagó de más
 
-                const deudaTotalConMora = saldoNeto + moraCredito;
+                let deudaTotalConMora = ((parseFloat(c.total_pagar) || 0) + moraCredito) - totalPagadoHastaHoy;
+if (deudaTotalConMora < 0) deudaTotalConMora = 0;
                 
                 let textoMoraExtra = "";
                 if (moraCredito > 0) {

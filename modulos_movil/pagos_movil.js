@@ -1263,11 +1263,12 @@ function cifrarNumeroCreditoMovil(numero) {
                     const codigoCifrado = cifrarNumeroCreditoMovil(numeroCredito);
                     
                     let totalPagadoHastaHoy = windowPagosGlobal.filter(p => p.id_credito === c.id).reduce((sum, p) => sum + parseFloat(p.abono_total||0), 0);
+                  const moraCredito = parseFloat(c.monto_mora) || 0;
                     let saldoNeto = (parseFloat(c.total_pagar) || 0) - totalPagadoHastaHoy;
                     if (saldoNeto < 0) saldoNeto = 0;
 
-                    const moraCredito = parseFloat(c.monto_mora) || 0;
-                    const deudaTotalConMora = saldoNeto + moraCredito;
+                    let deudaTotalConMora = ((parseFloat(c.total_pagar) || 0) + moraCredito) - totalPagadoHastaHoy;
+                    if (deudaTotalConMora < 0) deudaTotalConMora = 0;
                     
                     let textoMoraExtra = "";
                     if (moraCredito > 0) {
