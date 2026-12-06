@@ -34,6 +34,7 @@
                 '</div>';
         }
         else if (modulo === 'pago') {
+            window.vinoDesdeRutaMovil = false;
             const vistaModulos = document.getElementById('vista-modulos');
             vistaModulos.style.display = 'block';
             
@@ -1654,8 +1655,13 @@ let alertaCongelado = c.estado === 'congelado' ? ' [🧊 CONGELADO]' : '';
                 }
             }
 
-            document.getElementById('monto-cobro-input').value = "";
-            await cargarEstadoCuentaCreditoMovil(window.creditoSeleccionadoCobro.id);
+           document.getElementById('monto-cobro-input').value = "";
+            if (window.vinoDesdeRutaMovil) {
+                window.vinoDesdeRutaMovil = false;
+                abrirModulo('matriz');
+            } else {
+                await cargarEstadoCuentaCreditoMovil(window.creditoSeleccionadoCobro.id);
+            }
 
         } catch (err) {
             alert("❌ Error crítico al registrar abono: " + err.message);

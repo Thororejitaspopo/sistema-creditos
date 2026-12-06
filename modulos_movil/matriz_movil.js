@@ -357,6 +357,7 @@ window.irACobrarDesdeRutaMovil = async function(idCredito) {
         // 1. Abrimos el módulo de Registrar Pago en el móvil
         if (typeof abrirModulo === 'function') {
             abrirModulo('pago');
+            window.vinoDesdeRutaMovil = true;
             window.scrollTo({ top: 0, behavior: 'smooth' });
         }
 
