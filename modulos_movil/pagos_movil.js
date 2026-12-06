@@ -1655,7 +1655,12 @@ let alertaCongelado = c.estado === 'congelado' ? ' [🧊 CONGELADO]' : '';
                 }
             }
 
-           document.getElementById('monto-cobro-input').value = "";
+         document.getElementById('monto-cobro-input').value = "";
+            if (document.getElementById('select-banco')) document.getElementById('select-banco').value = "";
+            if (document.getElementById('input-referencia')) document.getElementById('input-referencia').value = "";
+            if (document.getElementById('input-detalles-banco')) document.getElementById('input-detalles-banco').value = "";
+            if (typeof cambiarMetodoPago === 'function') cambiarMetodoPago('efectivo');
+
             if (window.vinoDesdeRutaMovil) {
                 window.vinoDesdeRutaMovil = false;
                 abrirModulo('matriz');
