@@ -103,6 +103,7 @@ document.addEventListener('DOMContentLoaded', () => {
  * Altera la visibilidad de los paneles del software según el botón seleccionado.
  * ========================================================================= */
 function cambiarModulo(idModulo) {
+    if (idModulo === 'pagos') window.vinoDesdeRuta = false;
     // 1. CONTROL DE INTERFAZ: Remueve la clase activa de todos los bloques y botones
     document.querySelectorAll('.modulo-contenido').forEach(mod => mod.classList.remove('active'));
     document.querySelectorAll('.btn-menu').forEach(btn => btn.classList.remove('active'));
@@ -838,6 +839,7 @@ window.cargarRutaCobroDia = async function() {
 // 🚀 MOTOR DE SALTO AUTOMÁTICO (V8 - ROBOT HUMANOIDE MULTI-CRÉDITO)
 // =========================================================================
 window.irACobrarDesdeRuta = async function(idCredito) {
+    window.vinoDesdeRuta = true;
     // 1. Salto visual a la pestaña de Pagos
     if (typeof mostrarModulo === 'function') {
         mostrarModulo('mod-pagos');

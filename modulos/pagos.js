@@ -1679,7 +1679,13 @@ async function procesarCobroOficial() {
         const idCreditoActual = creditoSeleccionadoCobro.id;
         document.getElementById('btn-cerrar-ticket').onclick = () => {
             ticketDiv.remove();
-            cargarEstadoCuentaCredito(idCreditoActual);
+            if (window.vinoDesdeRuta) {
+                window.vinoDesdeRuta = false;
+                if (typeof cambiarModulo === 'function') cambiarModulo('inicio');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+            } else {
+                cargarEstadoCuentaCredito(idCreditoActual);
+            }
         };
 
        document.getElementById('monto-cobro-input').value = "";
