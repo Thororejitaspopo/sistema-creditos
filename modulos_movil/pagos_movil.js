@@ -1541,7 +1541,11 @@ let montoSugerido = cuotaFinal;
                 finalCapital = montoInput;
             }
 
-            const { data: pagosExistentes } = await supa.from('historial_pagos').select('id').eq('id_credito', window.creditoSeleccionadoCobro.id);
+      const { data: pagosExistentes } = await supa.from('historial_pagos').select('id, abono_total').eq('id_credito', window.creditoSeleccionadoCobro.id);
+            let totalAbonadoPrevio = 0;
+            if (pagosExistentes) {
+                totalAbonadoPrevio = pagosExistentes.reduce((acc, p) => acc + (parseFloat(p.abono_total) || 0), 0);
+            }
             const numeroNuevoPago = (pagosExistentes ? pagosExistentes.length : 0) + 1;
 
             const { error: errHistorial } = await supa.from('historial_pagos').insert([{
@@ -1567,9 +1571,76 @@ let montoSugerido = cuotaFinal;
                 }
             }
 
-            const nuevoSaldo = parseFloat((saldoRealTotal - montoInput).toFixed(2));
+           const nuevoSaldo = parseFloat((saldoRealTotal - montoInput).toFixed(2));
             if (nuevoSaldo <= 0) {
                 await supa.from('creditos').update({ estado: 'finalizado', acuerdo_pago: '' }).eq('id', window.creditoSeleccionadoCobro.id);
+            } else {
+                // 🚀 REPROGRAMAR LA FECHA DE COBRO (IDÉNTICO A LA PC)
+                try {
+                    const { data: dbCredito } = await supa
+                        .from('creditos')
+                        .select('estado, acuerdo_pago, valor_cuota, frecuencia_pago, fecha_vencimiento_actual')
+                        .eq('id', window.creditoSeleccionadoCobro.id)
+                        .single();
+
+                    if (dbCredito && dbCredito.fecha_vencimiento_actual) {
+                        const fVenc = new Date(dbCredito.fecha_vencimiento_actual + 'T12:00:00');
+                        const fHoy = new Date();
+                        fVenc.setHours(0, 0, 0, 0);
+                        fHoy.setHours(0, 0, 0, 0);
+
+                        const estaEnAlertas = fVenc.getTime() < fHoy.getTime();
+
+                        if (estaEnAlertas) {
+                            console.log("🔒 Candado Alpha Activo (Móvil): Cliente en mora, fecha bloqueada.");
+                        } else {
+                            let freq = (dbCredito.frecuencia_pago || '').toUpperCase();
+                            let valorDeUnaCuota = parseFloat(dbCredito.valor_cuota) || 1;
+
+                            if (dbCredito.estado === 'congelado') {
+                                const acuerdo = (dbCredito.acuerdo_pago || '').toLowerCase();
+                                if (acuerdo.includes('mensual')) freq = 'MENSUAL';
+                                else if (acuerdo.includes('quincenal')) freq = 'QUINCENAL';
+                                else if (acuerdo.includes('semanal')) freq = 'SEMANAL';
+                                else if (acuerdo.includes('diario')) freq = 'DIARIO';
+
+                                const matchMonto = acuerdo.match(/\d+(\.\d+)?/);
+                                if (matchMonto && parseFloat(matchMonto[0]) > 0) {
+                                    valorDeUnaCuota = parseFloat(matchMonto[0]);
+                                }
+                            }
+
+                            const cuotasPagadasAntes = Math.floor(totalAbonadoPrevio / valorDeUnaCuota);
+                            const cuotasPagadasDespues = Math.floor((totalAbonadoPrevio + montoInput) / valorDeUnaCuota);
+                            const cuotasAvanzadas = cuotasPagadasDespues - cuotasPagadasAntes;
+
+                            if (cuotasAvanzadas >= 1) {
+                                let fechaObj = new Date(dbCredito.fecha_vencimiento_actual + 'T12:00:00');
+
+                                if (freq.includes('SEMANAL')) {
+                                    fechaObj.setDate(fechaObj.getDate() + (7 * cuotasAvanzadas));
+                                } else if (freq.includes('QUINCENAL')) {
+                                    fechaObj.setDate(fechaObj.getDate() + (15 * cuotasAvanzadas));
+                                } else if (freq.includes('MENSUAL')) {
+                                    fechaObj.setMonth(fechaObj.getMonth() + (1 * cuotasAvanzadas));
+                                } else if (freq.includes('DIARIO')) {
+                                    fechaObj.setDate(fechaObj.getDate() + (1 * cuotasAvanzadas));
+                                }
+
+                                const nuevaFechaVenc = fechaObj.toISOString().split('T')[0];
+
+                                await supa
+                                    .from('creditos')
+                                    .update({ fecha_vencimiento_actual: nuevaFechaVenc })
+                                    .eq('id', window.creditoSeleccionadoCobro.id);
+
+                                window.creditoSeleccionadoCobro.fecha_vencimiento_actual = nuevaFechaVenc;
+                            }
+                        }
+                    }
+                } catch (errorFecha) {
+                    console.error("Error moviendo la fecha en móvil:", errorFecha);
+                }
             }
 
             alert("✅ ¡Pago registrado correctamente!");
