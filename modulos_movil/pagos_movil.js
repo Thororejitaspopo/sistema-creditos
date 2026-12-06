@@ -1428,8 +1428,9 @@ let alertaCongelado = c.estado === 'congelado' ? ' [🧊 CONGELADO]' : '';
         
         document.getElementById('lbl-recaudacion-num-cuotas').innerHTML = `${textoCuotasTotales} <div style="display: flex; gap: 4px; margin-top: 4px; justify-content: flex-end;"><span style="color: #15803d; font-size: 10px; font-weight: bold;">(✔️ ${cuotasPagadas} Pagadas)</span> <span style="color: #ef4444; font-size: 10px; font-weight: bold;">(${cuotasPendientes} Pendientes)</span></div>`;
 
-        const moraGuardada = parseFloat(encontrado.monto_mora) || 0;
-        const saldoFinalMora = window.creditoSeleccionadoCobro.saldoNeto + moraGuardada;
+       const moraGuardada = parseFloat(encontrado.monto_mora) || 0;
+const saldoRealCalculado = (parseFloat(encontrado.total_pagar) + moraGuardada) - totalPagadoHastaHoy;
+const saldoFinalMora = saldoRealCalculado > 0 ? saldoRealCalculado : 0;
         
         let htmlSaldoNeto = `<div style="display: flex; flex-direction: column; align-items: flex-end; line-height: 1.2;">
             <span style="font-size: 24px; font-weight: 900; color: #dc2626; white-space: nowrap;">$${saldoFinalMora.toFixed(2)}</span>`;
