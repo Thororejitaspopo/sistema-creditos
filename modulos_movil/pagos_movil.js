@@ -1522,7 +1522,16 @@ let montoSugerido = cuotaFinal;
 
         if (!confirm(`¿Estás seguro de registrar un cobro de $${montoInput.toFixed(2)} en ${metodoPago.toUpperCase()}?`)) return;
 
-        const enviarSMS = confirm("📲 ¿Deseas enviar el comprobante de este abono por SMS al cliente?");
+        const opcionEnvio = prompt(
+    "📲 ¿Cómo deseas enviar el comprobante al cliente?\n\n" +
+    "1 = WhatsApp (Imagen Comprobante)\n" +
+    "2 = SMS (MacroDroid)\n" +
+    "3 = Ambos (WhatsApp + SMS)\n" +
+    "0 = No enviar nada",
+    "1"
+);
+const enviarWhatsApp = (opcionEnvio === "1" || opcionEnvio === "3");
+const enviarSMS = (opcionEnvio === "2" || opcionEnvio === "3");
 
         const supa = await esperarSupabase();
         
@@ -1730,6 +1739,81 @@ let montoSugerido = cuotaFinal;
                     } catch (errorSMS) {
                         alert(`❌ Falló el armado del SMS: ${errorSMS.message}`);
                     }
+                }
+            }
+
+           // =================================================================
+            // 🤖 ENVÍO AUTOMÁTICO DE COMPROBANTE EN IMAGEN POR WHATSAPP BOT
+            // =================================================================
+            if (enviarWhatsApp) {
+                const cliWA = window.creditoSeleccionadoCobro.clientes || {};
+                let numeroClienteWA = cliWA.whatsapp;
+
+                if (!numeroClienteWA) {
+                    const { data: infoDBWA } = await supa
+                        .from('clientes')
+                        .select('whatsapp')
+                        .eq('id', window.creditoSeleccionadoCobro.cliente_id)
+                        .single();
+                    if (infoDBWA && infoDBWA.whatsapp) numeroClienteWA = infoDBWA.whatsapp;
+                }
+
+                if (!numeroClienteWA) {
+                    alert("⚠️ El WhatsApp NO se envió: Este cliente no tiene número registrado.");
+                } else {
+                    const nombre = `${cliWA.nombres} ${cliWA.apellidos}`.toUpperCase();
+                    const iN = (cliWA.nombres || '').trim().charAt(0);
+                    const iA = (cliWA.apellidos || '').trim().charAt(0);
+                    const u4 = (cliWA.cedula || '').trim().slice(-4);
+                    const refFinal = `${iN}${iA}-${u4}`.toUpperCase();
+
+                    let creText = "CRE # ?";
+                    const lblRef = document.getElementById('lbl-recaudacion-ref');
+                    if (lblRef && lblRef.innerText) {
+                        const match = lblRef.innerText.match(/CRE\s*#[^|]+/);
+                        if (match) {
+                            const textoCrudo = match[0].trim();
+                            const matchLetra = textoCrudo.match(/\[.*?\]/);
+                            creText = matchLetra ? `CRE #${matchLetra[0]}` : textoCrudo;
+                        }
+                    }
+
+                    const ahora = new Date();
+                    const dias = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
+                    const meses = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+                    let horas = ahora.getHours();
+                    let minutos = String(ahora.getMinutes()).padStart(2, '0');
+                    const ampm = horas >= 12 ? 'p.m.' : 'a.m.';
+                    horas = horas % 12; horas = horas ? horas : 12;
+                    const fechaHoraImg = `${dias[ahora.getDay()]} ${String(ahora.getDate()).padStart(2, '0')}/${meses[ahora.getMonth()]}/${String(ahora.getFullYear()).slice(-2)} | ${String(horas).padStart(2, '0')}:${minutos} ${ampm}`;
+
+                    const esCancelacionTotalWA = nuevoSaldo <= 0;
+                    const cuotasTotales = parseInt(window.creditoSeleccionadoCobro.num_cuotas) || 1;
+                    const valorDeCuota = parseFloat(window.creditoSeleccionadoCobro.valor_cuota) || 1;
+                    let cuotasPendientes = Math.ceil(nuevoSaldo / valorDeCuota);
+                    if (cuotasPendientes < 0) cuotasPendientes = 0;
+
+                    const imgBase64 = generarImagenComprobanteAlphaMovil({
+                        numeroPago: numeroNuevoPago,
+                        refFinal,
+                        creText,
+                        fechaHora: fechaHoraImg,
+                        cliente: nombre,
+                        monto: montoInput,
+                        saldo: nuevoSaldo,
+                        cuotasPendientes,
+                        cuotasTotales,
+                        metodo: metodoPago,
+                        detallesBanco: metodoPago === 'transferencia' ? detallesBanco : '',
+                        esCancelacionTotal: esCancelacionTotalWA
+                    });
+
+                    const pieFoto = esCancelacionTotalWA
+                        ? `🎉 ¡Felicidades ${cliWA.nombres}! Tu crédito ha sido cancelado al 100%.`
+                        : `✅ Hola ${cliWA.nombres}, aquí tienes el comprobante de tu Pago #${numeroNuevoPago}.`;
+
+                    await encolarWhatsAppBotMovil(supa, numeroClienteWA, pieFoto, imgBase64);
+                    console.log("🤖 Comprobante en imagen encolado para WhatsApp (Móvil).");
                 }
             }
 
@@ -2638,3 +2722,131 @@ window.refrescarModuloPagosMovil = async function() {
         await cargarListaClientesMovil();
     }
 };
+
+// =========================================================================
+// 🎨 GENERADOR DE COMPROBANTE EN IMAGEN (MÓVIL - SISTEMA ALPHA)
+// =========================================================================
+function generarImagenComprobanteAlphaMovil(datos) {
+    const canvas = document.createElement('canvas');
+    canvas.width = 700;
+    canvas.height = 460;
+    const ctx = canvas.getContext('2d');
+
+    const colorPrincipal = datos.esCancelacionTotal ? '#7c3aed' : '#10b981';
+    const colorFondoSuave = datos.esCancelacionTotal ? '#f5f3ff' : '#ecfdf5';
+
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(0, 0, canvas.width, 82);
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 26px Arial';
+    ctx.fillText('SISTEMA ALPHA', 30, 42);
+
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = '15px Arial';
+    ctx.fillText(datos.esCancelacionTotal ? 'COMPROBANTE DE LIQUIDACIÓN TOTAL' : 'COMPROBANTE OFICIAL DE ABONO', 30, 66);
+
+    ctx.fillStyle = colorPrincipal;
+    ctx.fillRect(510, 22, 160, 36);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 15px Arial';
+    ctx.textAlign = 'center';
+    ctx.fillText(datos.metodo.toUpperCase(), 590, 45);
+    ctx.textAlign = 'left';
+
+    ctx.fillStyle = '#e2e8f0';
+    ctx.fillRect(30, 102, 110, 30);
+    ctx.fillStyle = '#0f172a';
+    ctx.font = 'bold 16px Arial';
+    ctx.fillText(`Pago #${datos.numeroPago}`, 42, 123);
+
+    ctx.fillStyle = '#0284c7';
+    ctx.font = 'bold 15px Arial';
+    ctx.fillText(`REF: ${datos.refFinal}`, 155, 123);
+
+    ctx.fillStyle = '#65a30d';
+    ctx.fillText(`|  ${datos.creText}`, 285, 123);
+
+    ctx.fillStyle = '#475569';
+    ctx.font = '14px Arial';
+    ctx.fillText(`📅 ${datos.fechaHora}`, 30, 155);
+
+    ctx.fillStyle = '#0f172a';
+    ctx.font = 'bold 19px Arial';
+    ctx.fillText(`👤 ${datos.cliente}`, 30, 190);
+
+    ctx.fillStyle = colorFondoSuave;
+    ctx.fillRect(30, 212, 640, 90);
+    ctx.strokeStyle = colorPrincipal;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(30, 212, 640, 90);
+
+    ctx.fillStyle = '#475569';
+    ctx.font = 'bold 14px Arial';
+    ctx.fillText('MONTO ABONADO', 50, 240);
+
+    ctx.fillStyle = colorPrincipal;
+    ctx.font = 'bold 42px Arial';
+    ctx.fillText(`+$${datos.monto.toFixed(2)}`, 50, 286);
+
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#475569';
+    ctx.font = 'bold 14px Arial';
+    ctx.fillText('SALDO PENDIENTE', 650, 240);
+
+    ctx.fillStyle = datos.esCancelacionTotal ? '#15803d' : '#dc2626';
+    ctx.font = 'bold 30px Arial';
+    ctx.fillText(datos.esCancelacionTotal ? '$0.00 (PAGADO)' : `$${datos.saldo.toFixed(2)}`, 650, 282);
+    ctx.textAlign = 'left';
+
+    ctx.fillStyle = '#334155';
+    ctx.font = 'bold 16px Arial';
+    const textoCuotas = datos.esCancelacionTotal
+        ? '🏆 Crédito liquidado al 100% — Récord Impecable'
+        : `🔢 Cuotas pendientes: ${datos.cuotasPendientes} de ${datos.cuotasTotales}`;
+    ctx.fillText(textoCuotas, 30, 338);
+
+    if (datos.detallesBanco) {
+        ctx.fillStyle = '#475569';
+        ctx.font = '15px Arial';
+        ctx.fillText(`🏦 Banco / Ref: ${datos.detallesBanco}`, 30, 368);
+    }
+
+    ctx.strokeStyle = '#e2e8f0';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(30, 395);
+    ctx.lineTo(670, 395);
+    ctx.stroke();
+
+    ctx.fillStyle = '#64748b';
+    ctx.font = '13px Arial';
+    ctx.fillText('Conserva este comprobante digital. ¡Gracias por tu puntualidad!', 30, 422);
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = '12px Arial';
+    ctx.fillText('🚫 Por favor, no responder a este mensaje automático.', 30, 442);
+
+    return canvas.toDataURL('image/jpeg', 0.88);
+}
+
+// =========================================================================
+// 🤖 ENCOLAR MENSAJE / IMAGEN AL BOT DE WHATSAPP (MÓVIL - SUPABASE)
+// =========================================================================
+async function encolarWhatsAppBotMovil(supa, telefono, mensaje, imagenBase64 = null) {
+    if (!telefono || !supa) return;
+    const { error } = await supa
+        .from('cola_whatsapp')
+        .insert([{
+            telefono: telefono.toString().trim(),
+            mensaje: mensaje || '',
+            imagen_base64: imagenBase64
+        }]);
+
+    if (error) {
+        console.error('Error encolando WhatsApp (Móvil):', error);
+        alert('⚠️ No se pudo encolar el WhatsApp: ' + error.message);
+    }
+}
