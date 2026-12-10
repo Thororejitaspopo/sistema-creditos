@@ -1808,9 +1808,13 @@ const enviarSMS = (opcionEnvio === "2" || opcionEnvio === "3");
                         esCancelacionTotal: esCancelacionTotalWA
                     });
 
+                   const infoBancoWA = (metodoPago.toLowerCase() === 'transferencia' && detallesBanco)
+                        ? `\n🏦 Banco / Comprobante: ${detallesBanco}`
+                        : '';
+
                     const pieFoto = esCancelacionTotalWA
-                        ? `🎉 ¡Felicidades ${cliWA.nombres}! Tu crédito ha sido cancelado al 100%.`
-                        : `✅ Hola ${cliWA.nombres}, aquí tienes el comprobante de tu Pago #${numeroNuevoPago}.`;
+                        ? `🎉 ¡Felicidades ${cliWA.nombres}! Tu crédito ha sido cancelado al 100%.${infoBancoWA}`
+                        : `✅ Hola ${cliWA.nombres}, aquí tienes el comprobante de tu Pago #${numeroNuevoPago}.${infoBancoWA}`;
 
                     await encolarWhatsAppBotMovil(supa, numeroClienteWA, pieFoto, imgBase64);
                     console.log("🤖 Comprobante en imagen encolado para WhatsApp (Móvil).");
@@ -2749,12 +2753,18 @@ function generarImagenComprobanteAlphaMovil(datos) {
     ctx.font = '15px Arial';
     ctx.fillText(datos.esCancelacionTotal ? 'COMPROBANTE DE LIQUIDACIÓN TOTAL' : 'COMPROBANTE OFICIAL DE ABONO', 30, 66);
 
-    ctx.fillStyle = colorPrincipal;
-    ctx.fillRect(510, 22, 160, 36);
+ctx.fillStyle = colorPrincipal;
+    ctx.fillRect(500, 14, 175, 32);
     ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 15px Arial';
+    ctx.font = 'bold 14px Arial';
     ctx.textAlign = 'center';
-    ctx.fillText(datos.metodo.toUpperCase(), 590, 45);
+    ctx.fillText(datos.metodo.toUpperCase(), 587, 35);
+
+    if (datos.detallesBanco) {
+        ctx.fillStyle = '#e2e8f0';
+        ctx.font = 'bold 13px Arial';
+        ctx.fillText(datos.detallesBanco, 587, 66);
+    }
     ctx.textAlign = 'left';
 
     ctx.fillStyle = '#e2e8f0';
@@ -2810,9 +2820,9 @@ function generarImagenComprobanteAlphaMovil(datos) {
     ctx.fillText(textoCuotas, 30, 338);
 
     if (datos.detallesBanco) {
-        ctx.fillStyle = '#475569';
-        ctx.font = '15px Arial';
-        ctx.fillText(`🏦 Banco / Ref: ${datos.detallesBanco}`, 30, 368);
+        ctx.fillStyle = '#0369a1';
+        ctx.font = 'bold 16px Arial';
+        ctx.fillText(`🏦 Banco / Comprobante: ${datos.detallesBanco}`, 30, 368);
     }
 
     ctx.strokeStyle = '#e2e8f0';

@@ -1680,9 +1680,13 @@ const enviarSMS = (opcionEnvio === "2" || opcionEnvio === "3");
                  esCancelacionTotal
              });
 
+            const infoBancoWA = (metodoPago.toLowerCase() === 'transferencia' && detallesBanco)
+                 ? `\n🏦 Banco / Comprobante: ${detallesBanco}`
+                 : '';
+
              const pieFoto = esCancelacionTotal
-                 ? `🎉 ¡Felicidades ${cli.nombres}! Tu crédito ha sido cancelado al 100%.`
-                 : `✅ Hola ${cli.nombres}, aquí tienes el comprobante de tu Pago #${numeroNuevoPago}.`;
+                 ? `🎉 ¡Felicidades ${cli.nombres}! Tu crédito ha sido cancelado al 100%.${infoBancoWA}`
+                 : `✅ Hola ${cli.nombres}, aquí tienes el comprobante de tu Pago #${numeroNuevoPago}.${infoBancoWA}`;
 
              await encolarWhatsAppBot(numeroCliente, pieFoto, imgBase64);
              console.log("🤖 Comprobante en imagen encolado para WhatsApp.");
@@ -1713,10 +1717,11 @@ const enviarSMS = (opcionEnvio === "2" || opcionEnvio === "3");
             let numeroWA = numeroCliente.toString().trim();
             if (numeroWA.startsWith('0')) numeroWA = numeroWA.substring(1);
             
+           const extraBanco = (metodoPago.toLowerCase() === 'transferencia' && detallesBanco) ? ` (${detallesBanco})` : '';
             const msjWP = esCancelacionTotal
-                ? `¡Felicidades ${cli.nombres}! Confirmamos tu pago final de $${montoInput.toFixed(2)}. Tu crédito ha sido CANCELADO AL 100% con récord impecable. ¡Gracias por tu puntualidad! 🚀`
-                : `Hola ${cli.nombres}, confirmamos tu PAGO #${numeroNuevoPago} de $${montoInput.toFixed(2)}. ¡Gracias por tu puntualidad!`;
-                
+                ? `¡Felicidades ${cli.nombres}! Confirmamos tu pago final de $${montoInput.toFixed(2)}${extraBanco}. Tu crédito ha sido CANCELADO AL 100% con récord impecable. ¡Gracias por tu puntualidad! 🚀`
+                : `Hola ${cli.nombres}, confirmamos tu PAGO #${numeroNuevoPago} de $${montoInput.toFixed(2)}${extraBanco}. ¡Gracias por tu puntualidad!`;
+
             const url = `https://wa.me/593${numeroWA}?text=${encodeURIComponent(msjWP)}`;
             btnWhatsApp = `<a href="${url}" target="_blank" style="padding:10px 20px; background:#25d366; color:white; text-decoration:none; border-radius:6px; font-weight:bold;">Enviar WhatsApp 📲</a>`;
         }
@@ -2373,12 +2378,18 @@ function generarImagenComprobanteAlpha(datos) {
     ctx.fillText(datos.esCancelacionTotal ? 'COMPROBANTE DE LIQUIDACIÓN TOTAL' : 'COMPROBANTE OFICIAL DE ABONO', 30, 66);
 
     // Etiqueta de método a la derecha
-    ctx.fillStyle = colorPrincipal;
-    ctx.fillRect(510, 22, 160, 36);
+  ctx.fillStyle = colorPrincipal;
+    ctx.fillRect(500, 14, 175, 32);
     ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 15px Arial';
+    ctx.font = 'bold 14px Arial';
     ctx.textAlign = 'center';
-    ctx.fillText(datos.metodo.toUpperCase(), 590, 45);
+    ctx.fillText(datos.metodo.toUpperCase(), 587, 35);
+
+    if (datos.detallesBanco) {
+        ctx.fillStyle = '#e2e8f0';
+        ctx.font = 'bold 13px Arial';
+        ctx.fillText(datos.detallesBanco, 587, 66);
+    }
     ctx.textAlign = 'left';
 
     // Fila de badges: Pago # | REF | CRE
@@ -2440,9 +2451,9 @@ function generarImagenComprobanteAlpha(datos) {
     ctx.fillText(textoCuotas, 30, 338);
 
     if (datos.detallesBanco) {
-        ctx.fillStyle = '#475569';
-        ctx.font = '15px Arial';
-        ctx.fillText(`🏦 Banco / Ref: ${datos.detallesBanco}`, 30, 368);
+        ctx.fillStyle = '#0369a1';
+        ctx.font = 'bold 16px Arial';
+        ctx.fillText(`🏦 Banco / Comprobante: ${datos.detallesBanco}`, 30, 368);
     }
 
     // Línea divisoria y pie de página
