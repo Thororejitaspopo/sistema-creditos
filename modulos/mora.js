@@ -1427,7 +1427,7 @@ window.notificarMoraSMS = async function(clienteObj, etiquetaCRE, multaAplicada,
     }
 };
 // =========================================================================
-// 📲 MOTOR DE AVISO DE GRACIA (SMS INTERNACIONAL) - CALENDARIO EXACTO V3
+// 📲 MOTOR DE AVISO DE GRACIA (SMS INTERNACIONAL) - CALENDARIO EXACTO V4
 // =========================================================================
 window.enviarAvisoGraciaSMS = async function(idCredito, nombreCliente, saldoActual, etiquetaCRE, refBancaria) {
     if (!confirm(`📲 ¿Desea enviar el Aviso de Periodo de Gracia por SMS a ${nombreCliente}?\n\nSe calcularán los días exactos de retraso.`)) return;
@@ -1446,53 +1446,65 @@ window.enviarAvisoGraciaSMS = async function(idCredito, nombreCliente, saldoActu
             return;
         }
 
-        // 🔥 MOTOR MATEMÁTICO CON CORTE A MEDIANOCHE 🔥
-        const hoy = new Date();
-        const hoyParaSMS = new Date(); // Guardamos la hora real para el texto del SMS
-        
-        hoy.setHours(0, 0, 0, 0); // Reseteamos "hoy" a la medianoche para el cálculo
+        // 🔥 MISMA FÓRMULA EXACTA DEL DASHBOARD (SIN DESFASE DE ZONA HORARIA) 🔥
+        const hoyParaSMS = new Date();
+        const hoyLimpiado = new Date(hoyParaSMS.getFullYear(), hoyParaSMS.getMonth(), hoyParaSMS.getDate());
+
+        const fechaEmision = credito.fecha_emision ? new Date(credito.fecha_emision) : new Date();
+        const numeroCuotas = parseInt(credito.num_cuotas) || 30;
+        const frecuencia = (credito.frecuencia_pago || '').toLowerCase();
+
+        let multiplicador = 1; // Por defecto diario
+        if (frecuencia.includes('semanal')) multiplicador = 7;
+        else if (frecuencia.includes('quincenal')) multiplicador = 15;
+        else if (frecuencia.includes('mensual')) multiplicador = 30;
+
+        const diasTotalesCredito = numeroCuotas * multiplicador;
+        const fechaVencimientoAbsoluto = new Date(fechaEmision.getFullYear(), fechaEmision.getMonth(), fechaEmision.getDate());
+        fechaVencimientoAbsoluto.setDate(fechaVencimientoAbsoluto.getDate() + diasTotalesCredito);
+
+        const parsearFechaLocal = (fechaStr) => {
+            const partes = fechaStr.split('T')[0].split('-');
+            return new Date(Number(partes[0]), Number(partes[1]) - 1, Number(partes[2]));
+        };
 
         let fechaLimite;
-        if (credito.fecha_vencimiento_actual) {
-            fechaLimite = new Date(credito.fecha_vencimiento_actual);
+        const esDiario = frecuencia.includes('diario') || frecuencia.includes('diaria');
+        const esMensualUnico = frecuencia.includes('mensual') && numeroCuotas === 1;
+
+        if (esDiario || esMensualUnico) {
+            fechaLimite = credito.fecha_vencimiento_actual
+                ? parsearFechaLocal(credito.fecha_vencimiento_actual)
+                : fechaVencimientoAbsoluto;
         } else {
-            fechaLimite = new Date(credito.fecha_emision);
-            const modalidad = (credito.frecuencia_pago || "").toUpperCase();
-            const totalCuotas = parseInt(credito.num_cuotas) || 1; 
-            
-            if (modalidad.includes('MENSUAL')) {
-                fechaLimite.setMonth(fechaLimite.getMonth() + totalCuotas);
-            } else if (modalidad.includes('QUINCENAL')) {
-                fechaLimite.setDate(fechaLimite.getDate() + (15 * totalCuotas));
-            } else if (modalidad.includes('SEMANAL')) {
-                fechaLimite.setDate(fechaLimite.getDate() + (7 * totalCuotas));
-            } else {
-                fechaLimite.setDate(fechaLimite.getDate() + totalCuotas);
+            fechaLimite = fechaVencimientoAbsoluto;
+            if (credito.fecha_vencimiento_actual) {
+                const fActual = parsearFechaLocal(credito.fecha_vencimiento_actual);
+                if (fActual > fechaVencimientoAbsoluto) {
+                    fechaLimite = fActual;
+                }
             }
         }
-        
-        fechaLimite.setHours(0, 0, 0, 0); // Reseteamos la "fecha límite" a la medianoche
 
-        // Usamos Math.round para mayor precisión en cambios de horario
-        const diferenciaMilisegundos = hoy.getTime() - fechaLimite.getTime();
+        const limiteLimpiado = new Date(fechaLimite.getFullYear(), fechaLimite.getMonth(), fechaLimite.getDate());
+        const diferenciaMilisegundos = hoyLimpiado.getTime() - limiteLimpiado.getTime();
         let diasVencidos = Math.round(diferenciaMilisegundos / (1000 * 60 * 60 * 24));
-        
+
         if (diasVencidos < 1) diasVencidos = 1;
 
         // EXTRAEMOS LA FECHA DE CREACIÓN EXACTA
-        const fechaEmision = new Date(credito.fecha_emision);
         const opcionesFecha = { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' };
         let fechaEmisionTxt = fechaEmision.toLocaleDateString('es-ES', opcionesFecha);
         fechaEmisionTxt = fechaEmisionTxt.charAt(0).toUpperCase() + fechaEmisionTxt.slice(1);
 
         const dias = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
         const meses = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
-        
+
         let horas = hoyParaSMS.getHours();
         let minutos = String(hoyParaSMS.getMinutes()).padStart(2, '0');
         const ampm = horas >= 12 ? 'p. m.' : 'a. m.';
         horas = horas % 12; horas = horas ? horas : 12;
-        
+
         const fechaHoraSMS = `${dias[hoyParaSMS.getDay()]} ${String(hoyParaSMS.getDate()).padStart(2, '0')}/${meses[hoyParaSMS.getMonth()]}/${String(hoyParaSMS.getFullYear()).slice(-2)} | ${String(horas).padStart(2, '0')}:${minutos} ${ampm}`;
 
         let refLimpia = refBancaria.replace(/^REF:\s*/i, '');
@@ -1501,16 +1513,18 @@ window.enviarAvisoGraciaSMS = async function(idCredito, nombreCliente, saldoActu
         let cifradoFinal = "";
         const matchCod = etiquetaCRE.match(/\[(.*?)\]/);
         if (matchCod && matchCod[1]) {
-            cifradoFinal = ` | CRE #${matchCod[1]}`; 
+            cifradoFinal = ` | CRE #${matchCod[1]}`;
         }
 
-        const msjAviso = `=== SISTEMA ALPHA (Aviso) ===\n${fechaHoraSMS}\n\n🆔 Ref: ${refLimpia}${cifradoFinal}\n👤 Cliente: ${nombreCliente}\n\nHola, este es un recordatorio automático. Le informamos que su crédito por el saldo de $${saldoActual}, emitido el pasado ${fechaEmisionTxt}, ha superado su fecha límite de pago hace ${diasVencidos} días.\n\n🛡️ Estado actual: PERIODO DE GRACIA.\n\nPara evitar que el sistema le aplique multas y recargos financieros, le invitamos a regularizar su cuenta. ¡Agradecemos su puntualidad!\n\n🚫 NO RESPONDER A ESTE MENSAJE AUTOMÁTICO.`;
+        const saldoFormateado = parseFloat(saldoActual || 0).toFixed(2);
+
+        const msjAviso = `=== SISTEMA ALPHA (Aviso) ===\n${fechaHoraSMS}\n\n🆔 Ref: ${refLimpia}${cifradoFinal}\n👤 Cliente: ${nombreCliente}\n\nHola, este es un recordatorio automático. Le informamos que su crédito por el saldo de $${saldoFormateado}, emitido el pasado ${fechaEmisionTxt}, ha superado su fecha límite de pago hace ${diasVencidos} días.\n\n🛡️ Estado actual: PERIODO DE GRACIA.\n\nPara evitar que el sistema le aplique multas y recargos financieros, le invitamos a regularizar su cuenta. ¡Agradecemos su puntualidad!\n\n🚫 NO RESPONDER A ESTE MENSAJE AUTOMÁTICO.`;
 
         if (typeof enviarSMSAutomatico === 'function') {
             await enviarSMSAutomatico(cli.whatsapp.toString(), msjAviso);
             await enviarSMSAutomatico("0939836191", msjAviso);
             alert(`✅ Aviso enviado exitosamente a ${nombreCliente} (Registra ${diasVencidos} días de atraso).`);
-            if(document.getElementById('modal-sancion-alpha')) document.getElementById('modal-sancion-alpha').remove();
+            if (document.getElementById('modal-sancion-alpha')) document.getElementById('modal-sancion-alpha').remove();
         } else {
             alert("❌ La conexión con MacroDroid no se encontró.");
         }
