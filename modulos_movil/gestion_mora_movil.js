@@ -1,5 +1,5 @@
 // =========================================================================
-// ⚖️ MÓDULO MAESTRO DE GESTIÓN DE MORA Y CONVENIOS (CLON MÓVIL)
+// ⚖️ MÓDULO MAESTRO DE GESTIÓN DE MORA Y CONVENIOS (MÓVIL - CENTRAL ALPHA)
 // Archivo: modulos_movil/gestion_mora_movil.js
 // =========================================================================
 
@@ -109,7 +109,7 @@ window.cargarTablaGestionMoraMovil = async function() {
         contenedor.innerHTML = creditosFiltrados.map(cre => {
             const cli = cre.clientes || {};
             const nombreCliente = `${cli.nombres} ${cli.apellidos}`.toUpperCase();
-            const refBancaria = `REF: ${(cli.nombres||'').charAt(0).toUpperCase()}${(cli.apellidos||'').charAt(0).toUpperCase()}-${(cli.cedula||'0000').slice(-4)}`;
+            const refBancaria = `REF: ${(cli.nombres || '').charAt(0).toUpperCase()}${(cli.apellidos || '').charAt(0).toUpperCase()}-${(cli.cedula || '0000').slice(-4)}`;
             const esCongelado = cre.estado === 'congelado';
 
             const numLocal = mapNumCreditoLocal[cre.id] || 1;
@@ -164,7 +164,6 @@ window.abrirPanelSancionMovil = async function(idCredito, nombreCliente, capital
     const saldoNum = parseFloat(saldo) || 0;
     let interesPorcentaje = parseFloat(tasaOriginal) || 20;
 
-    // 🛡️ BLINDAJE: Consultamos siempre la tasa real del contrato directo en Supabase
     try {
         const supa = window.supabaseClient;
         if (supa) {
@@ -193,8 +192,8 @@ window.abrirPanelSancionMovil = async function(idCredito, nombreCliente, capital
     const nomEsc = nombreCliente.replace(/'/g, "\\'");
 
     const btnAviso = esCongelado
-        ? `<button disabled style="padding:12px; background:#fef08a; color:#a16207; border:none; border-radius:8px; font-weight:bold; opacity:0.7;">📱 Enviar Aviso SMS (BLOQUEADO)</button>`
-        : `<button onclick="enviarAvisoGraciaSMSMovil(${idCredito}, '${nomEsc}', ${saldoNum}, '${etiquetaCRE}', '${refBancaria}')" style="padding:12px; background:#eab308; color:#422006; border:none; border-radius:8px; font-weight:bold; display:flex; justify-content:space-between; align-items:center;"><span>📱 Enviar Aviso SMS</span><span style="background:rgba(255,255,255,0.4); padding:3px 8px; border-radius:4px; font-size:11px;">Periodo de Gracia</span></button>`;
+        ? `<button disabled style="padding:12px; background:#fef08a; color:#a16207; border:none; border-radius:8px; font-weight:bold; opacity:0.7;">📲 Aviso Periodo de Gracia (BLOQUEADO)</button>`
+        : `<button onclick="enviarAvisoGraciaSMSMovil(${idCredito}, '${nomEsc}', ${saldoNum}, '${etiquetaCRE}', '${refBancaria}')" style="padding:12px; background:#eab308; color:#422006; border:none; border-radius:8px; font-weight:bold; display:flex; justify-content:space-between; align-items:center;"><span>📲 Enviar Aviso de Gracia</span><span style="background:rgba(255,255,255,0.4); padding:3px 8px; border-radius:4px; font-size:11px;">Periodo de Gracia</span></button>`;
 
     const btnCap = esCongelado
         ? `<button disabled style="padding:12px; background:#fca5a5; color:white; border:none; border-radius:8px; font-weight:bold;">🚨 Mora s/ Capital (BLOQUEADO)</button>`
@@ -245,13 +244,17 @@ window.abrirPanelSancionMovil = async function(idCredito, nombreCliente, capital
 };
 
 // =========================================================================
-// 3. MOTORES DE RESOLUCIÓN INDIVIDUAL (SUPABASE + SMS)
+// 3. NOTIFICADOR UNIFICADO PARA EL PANEL DE RESOLUCIÓN MÓVIL (WA / SMS)
 // =========================================================================
-window.notificarResolucionManualSMSMovil = async function(clienteObj, etiquetaCRE, tipoAccion, montoMulta, saldoActual, notaAcuerdo = "", creditoExtra = null) {
-    if (!clienteObj || !clienteObj.whatsapp) return;
+window.notificarResolucionManualSMSMovil = async function(clienteObj, etiquetaCRE, tipoAccion, montoMulta, saldoActual, notaAcuerdo = "", creditoExtra = null, canalForzado = 'sms') {
+    if (!clienteObj || !clienteObj.whatsapp) {
+        alert("⚠️ Notificación cancelada: El cliente no tiene número registrado.");
+        return;
+    }
+
     try {
         const nombre = `${clienteObj.nombres} ${clienteObj.apellidos}`.toUpperCase();
-        const refFinal = `${(clienteObj.nombres||'').trim().charAt(0)}${(clienteObj.apellidos||'').trim().charAt(0)}-${(clienteObj.cedula||'').trim().slice(-4)}`.toUpperCase();
+        const refFinal = `${(clienteObj.nombres || '').trim().charAt(0)}${(clienteObj.apellidos || '').trim().charAt(0)}-${(clienteObj.cedula || '').trim().slice(-4)}`.toUpperCase();
 
         let creCifradoLimpio = "CRE # ?";
         if (etiquetaCRE) {
@@ -262,35 +265,92 @@ window.notificarResolucionManualSMSMovil = async function(clienteObj, etiquetaCR
         const ahora = new Date();
         const dias = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
         const meses = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
-        let h = ahora.getHours(); const m = String(ahora.getMinutes()).padStart(2, '0');
-        const ampm = h >= 12 ? 'p.m.' : 'a.m.'; h = h % 12 || 12;
-        const fechaHoraSMS = `${dias[ahora.getDay()]} ${String(ahora.getDate()).padStart(2, '0')}/${meses[ahora.getMonth()]}/${ahora.getFullYear()} | ${String(h).padStart(2, '0')}:${m} ${ampm}`;
+        let h = ahora.getHours();
+        const m = String(ahora.getMinutes()).padStart(2, '0');
+        const ampm = h >= 12 ? 'p.m.' : 'a.m.';
+        h = h % 12 || 12;
+        const fechaHoraTxt = `${dias[ahora.getDay()]} ${String(ahora.getDate()).padStart(2, '0')}/${meses[ahora.getMonth()]}/${ahora.getFullYear()} | ${String(h).padStart(2, '0')}:${m} ${ampm}`;
 
-        const encabezado = `=== SISTEMA ALPHA ===\n${fechaHoraSMS}\n\n🆔 Ref: ${refFinal} | ${creCifradoLimpio}\n👤 Cliente: ${nombre}\n\n`;
-        const pie = `\n\nPor favor, comunícate con nosotros para cualquier duda.\n🚫 POR FAVOR, NO RESPONDER A ESTE MENSAJE.`;
-        let msjSalida = "";
+        const encabezadoSMS = `=== SISTEMA ALPHA ===\n${fechaHoraTxt}\n\n🆔 Ref: ${refFinal} | ${creCifradoLimpio}\n👤 Cliente: ${nombre}\n\n`;
+        const pieSMS = `\n\nPor favor, comunícate con nosotros para cualquier duda.\n🚫 POR FAVOR, NO RESPONDER A ESTE MENSAJE.`;
+
+        const encabezadoWA = `🏛️ *SISTEMA ALPHA — GESTIÓN DE CARTERA*\n📅 _${fechaHoraTxt}_\n━━━━━━━━━━━━━━━━━━━━\n🆔 *Ref:* \`${refFinal} | ${creCifradoLimpio}\`\n👤 *Cliente:* ${nombre}\n\n`;
+        const pieWA = `\n━━━━━━━━━━━━━━━━━━━━\n📞 _Para cualquier consulta, comuníquese con nosotros._\n🚫 _Mensaje automático — Por favor no responder._`;
+
+        let msjSMS = "";
+        let msjWA = "";
+        let etiquetaGerente = "[COPIA GESTIÓN MORA]";
 
         if (tipoAccion === 'mora_capital') {
-            msjSalida = `${encabezado}Hola, te notificamos que se ha aplicado un recargo por atraso en tu cuenta.\n\n⚠️ Motivo: Mora sobre Capital\n💰 Multa Aplicada: $${parseFloat(montoMulta).toFixed(2)}\n📉 Nuevo Saldo: $${parseFloat(saldoActual).toFixed(2)}${pie}`;
+            const multaStr = parseFloat(montoMulta).toFixed(2);
+            const saldoStr = parseFloat(saldoActual).toFixed(2);
+            msjSMS = `${encabezadoSMS}Hola, te notificamos que se ha aplicado un recargo por atraso en tu cuenta.\n\n⚠️ Motivo: Mora sobre Capital\n💰 Multa Aplicada: $${multaStr}\n📉 Nuevo Saldo: $${saldoStr}${pieSMS}`;
+            msjWA = `${encabezadoWA}🚨 *NOTIFICACIÓN DE RECARGO POR MORA*\nEstimado cliente, le informamos que se ha aplicado un recargo por atraso en su crédito:\n\n⚠️ *Motivo:* Mora sobre Capital\n💰 *Multa Aplicada:* *$${multaStr}*\n📉 *Nuevo Saldo:* *$${saldoStr}*${pieWA}`;
+            etiquetaGerente = "[COPIA MORA S/ CAPITAL]";
+
         } else if (tipoAccion === 'mora_saldo') {
-            msjSalida = `${encabezado}Hola, te notificamos que se ha aplicado un recargo por atraso en tu cuenta.\n\n⚠️ Motivo: Mora sobre Saldo\n💰 Multa Aplicada: $${parseFloat(montoMulta).toFixed(2)}\n📉 Nuevo Saldo: $${parseFloat(saldoActual).toFixed(2)}${pie}`;
+            const multaStr = parseFloat(montoMulta).toFixed(2);
+            const saldoStr = parseFloat(saldoActual).toFixed(2);
+            msjSMS = `${encabezadoSMS}Hola, te notificamos que se ha aplicado un recargo por atraso en tu cuenta.\n\n⚠️ Motivo: Mora sobre Saldo\n💰 Multa Aplicada: $${multaStr}\n📉 Nuevo Saldo: $${saldoStr}${pieSMS}`;
+            msjWA = `${encabezadoWA}⚡ *NOTIFICACIÓN DE RECARGO POR MORA*\nEstimado cliente, le informamos que se ha aplicado un recargo por atraso en su crédito:\n\n⚠️ *Motivo:* Mora sobre Saldo\n💰 *Multa Aplicada:* *$${multaStr}*\n📉 *Nuevo Saldo:* *$${saldoStr}*${pieWA}`;
+            etiquetaGerente = "[COPIA MORA S/ SALDO]";
+
+        } else if (tipoAccion === 'renovar') {
+            const intStr = parseFloat(montoMulta).toFixed(2);
+            const saldoStr = parseFloat(saldoActual).toFixed(2);
+            const partesNota = (notaAcuerdo || '').split('|');
+            const extTxt = partesNota[0] || 'un nuevo ciclo';
+            const venceTxt = partesNota[1] || '';
+
+            msjSMS = `${encabezadoSMS}Hola, te notificamos que tu crédito ha sido RENOVADO por ${extTxt}.\n\n🔄 Motivo: Renovación de Plazo\n💰 Interés Nuevo Ciclo: $${intStr}\n📉 Nuevo Saldo Total: $${saldoStr}${venceTxt ? `\n📅 Próximo Vencimiento: ${venceTxt}` : ''}${pieSMS}`;
+            msjWA = `${encabezadoWA}🔄 *RENOVACIÓN DE PLAZO (REFINANCIAMIENTO)*\nEstimado cliente, le informamos que su crédito ha sido renovado por *${extTxt}*:\n\n💰 *Interés Nuevo Ciclo:* $${intStr}\n📉 *Nuevo Saldo Total:* *$${saldoStr}*${venceTxt ? `\n📅 *Próximo Vencimiento:* ${venceTxt}` : ''}${pieWA}`;
+            etiquetaGerente = "[COPIA RENOVACIÓN PLAZO]";
+
         } else if (tipoAccion === 'congelar') {
-            const textoConvenio = notaAcuerdo && notaAcuerdo.trim() !== "" ? `\n🤝 Convenio de Pago: ${notaAcuerdo}` : "";
-            msjSalida = `${encabezado}Hola, te informamos que tu crédito ha sido CONGELADO temporalmente.\n\n❄️ Motivo: Congelamiento Preventivo\n📉 Saldo Actual: $${parseFloat(saldoActual).toFixed(2)}${textoConvenio}\n\nTu cuenta ha sido pausada y blindada para no generar nuevos recargos automáticos.${pie}`;
+            const saldoStr = parseFloat(saldoActual).toFixed(2);
+            const textoConvenioSMS = notaAcuerdo && notaAcuerdo.trim() !== "" ? `\n🤝 Convenio de Pago: ${notaAcuerdo}` : "";
+            const textoConvenioWA = notaAcuerdo && notaAcuerdo.trim() !== "" ? `\n🤝 *Convenio de Pago:* ${notaAcuerdo}` : "";
+
+            msjSMS = `${encabezadoSMS}Hola, te informamos que tu crédito ha sido CONGELADO temporalmente.\n\n❄️ Motivo: Congelamiento Preventivo\n📉 Saldo Actual: $${saldoStr}${textoConvenioSMS}\n\nTu cuenta ha sido pausada y blindada para no generar nuevos recargos automáticos.${pieSMS}`;
+            msjWA = `${encabezadoWA}🧊 *CUENTA CONGELADA Y PROTEGIDA*\nEstimado cliente, le informamos que su crédito ha sido pausado temporalmente:\n\n❄️ *Estado:* Congelamiento Preventivo\n📉 *Saldo Actual:* *$${saldoStr}*${textoConvenioWA}\n\n🛡️ _Su cuenta está blindada y no generará nuevos recargos automáticos mientras cumpla el acuerdo._${pieWA}`;
+            etiquetaGerente = "[COPIA CONGELAMIENTO]";
+
         } else if (tipoAccion === 'perdonar') {
-            msjSalida = `${encabezado}Hola, te traemos buenas noticias. Se ha aplicado una extensión a tu crédito.\n\n🛡️ Motivo: Perdón de Mora\n📉 Saldo Actual: $${parseFloat(saldoActual).toFixed(2)}\n\nTe hemos otorgado ${montoMulta || "30 días"} adicionales para regularizar tus pagos sin sufrir recargos.${pie}`;
+            const tiempoAdicional = montoMulta || "30 días";
+            const saldoStr = parseFloat(saldoActual).toFixed(2);
+
+            msjSMS = `${encabezadoSMS}Hola, te traemos buenas noticias. Se ha aplicado una extensión a tu crédito.\n\n🛡️ Motivo: Perdón de Mora\n📉 Saldo Actual: $${saldoStr}\n\nTe hemos otorgado ${tiempoAdicional} adicionales para regularizar tus pagos sin sufrir recargos.${pieSMS}`;
+            msjWA = `${encabezadoWA}🛡️ *EXTENSIÓN Y PERDÓN DE MORA*\n¡Buenas noticias! Hemos otorgado una extensión especial a su cuenta sin recargos:\n\n🎁 *Beneficio:* Perdón de Mora\n⏳ *Plazo Adicional:* *${tiempoAdicional}*\n📉 *Saldo Actual:* *$${saldoStr}*\n\n✨ _Aproveche este beneficio para regularizar su cuenta sin multas._${pieWA}`;
+            etiquetaGerente = "[COPIA PERDÓN MORA]";
+
         } else if (tipoAccion === 'descongelar') {
             const cap = creditoExtra?.monto_capital ? parseFloat(creditoExtra.monto_capital).toFixed(2) : "0.00";
             const cuota = creditoExtra?.valor_cuota ? parseFloat(creditoExtra.valor_cuota).toFixed(2) : "0.00";
             const freq = creditoExtra?.frecuencia_pago || "No definida";
             const tot = creditoExtra?.total_pagar ? parseFloat(creditoExtra.total_pagar).toFixed(2) : "0.00";
             const numC = creditoExtra?.num_cuotas || "0";
-            msjSalida = `${encabezado}Hola, te informamos que tu crédito ha sido DESCONGELADO exitosamente y vuelve a estar ACTIVO en nuestro sistema.\n\n📉 Saldo Pendiente Actual: $${parseFloat(saldoActual).toFixed(2)}\n💰 Monto Original: $${cap}\n💵 Cuota: $${cuota}\n🔄 Modalidad: ${freq}\n📊 Total Contrato: $${tot}\n🔢 Cuotas: ${numC}\n\n⚡ Importante: Los recargos automáticos por mora han sido reactivados.${pie}`;
+            const saldoStr = parseFloat(saldoActual).toFixed(2);
+
+            msjSMS = `${encabezadoSMS}Hola, te informamos que tu crédito ha sido DESCONGELADO exitosamente y vuelve a estar ACTIVO en nuestro sistema.\n\n📉 Saldo Pendiente Actual: $${saldoStr}\n💰 Monto Original: $${cap}\n💵 Cuota: $${cuota}\n🔄 Modalidad: ${freq}\n📊 Total Contrato: $${tot}\n🔢 Cuotas: ${numC}\n\n⚡ Importante: Los recargos automáticos por mora han sido reactivados.${pieSMS}`;
+            msjWA = `${encabezadoWA}🔥 *CUENTA REACTIVADA (DESCONGELADA)*\nEstimado cliente, su crédito vuelve a estar *ACTIVO* bajo sus condiciones originales:\n\n📉 *Saldo Pendiente:* *$${saldoStr}*\n💰 *Monto Original:* $${cap}\n💵 *Cuota:* $${cuota} _(${freq})_\n📊 *Total Contrato:* $${tot} _(${numC} cuotas)_\n\n⚡ *Importante:* _Los recargos automáticos por mora han sido reactivados._${pieWA}`;
+            etiquetaGerente = "[COPIA DESCONGELAMIENTO]";
         }
 
-        await enviarSMSMoraMovil(clienteObj.whatsapp.toString(), msjSalida);
+        if (typeof window.enviarComunicacionAlpha === 'function') {
+            await window.enviarComunicacionAlpha({
+                canal: canalForzado,
+                telefono: clienteObj.whatsapp.toString(),
+                nombreCliente: nombre,
+                mensajeSMS: msjSMS,
+                mensajeWA: msjWA,
+                copiaGerenteSMS: true,
+                etiquetaCopiaGerente: etiquetaGerente
+            });
+        } else {
+            await enviarSMSMoraMovil(clienteObj.whatsapp.toString(), msjSMS);
+        }
     } catch (e) {
-        alert("❌ Falló el SMS: " + e.message);
+        alert("❌ Falló la notificación: " + e.message);
     }
 };
 
@@ -300,7 +360,10 @@ async function ejecutarMoraManualMovil(tipo, idCredito, cantidadASumar, saldoAct
 
     try {
         const supa = window.supabaseClient;
-        const { data: credito, error: errBusq } = await supa.from('creditos').select('monto_mora, saldo_pendiente, fecha_emision, num_cuotas, frecuencia_pago, fecha_vencimiento_actual, clientes(nombres, apellidos, cedula, whatsapp)').eq('id', idCredito).single();
+        const { data: credito, error: errBusq } = await supa
+            .from('creditos')
+            .select('monto_mora, saldo_pendiente, fecha_emision, num_cuotas, frecuencia_pago, fecha_vencimiento_actual, clientes(nombres, apellidos, cedula, whatsapp)')
+            .eq('id', idCredito).single();
         if (errBusq) throw errBusq;
 
         const nuevaMora = (parseFloat(credito.monto_mora) || 0) + parseFloat(cantidadASumar);
@@ -318,7 +381,6 @@ async function ejecutarMoraManualMovil(tipo, idCredito, cantidadASumar, saldoAct
             else if (frecuencia.includes('mensual')) diasExtension = 30;
         }
 
-       // 🛡️ Tomamos la fecha de vencimiento real del contrato (no la de hoy)
         const fechaEmi = new Date(credito.fecha_emision);
         fechaEmi.setHours(0, 0, 0, 0);
 
@@ -329,7 +391,6 @@ async function ejecutarMoraManualMovil(tipo, idCredito, cantidadASumar, saldoAct
             fechaBase.setHours(0, 0, 0, 0);
         }
 
-        // Si no tiene fecha de vencimiento guardada o está dañada (anterior a la emisión), la calculamos desde la emisión
         if (!fechaBase || isNaN(fechaBase.getTime()) || fechaBase <= fechaEmi) {
             fechaBase = new Date(fechaEmi);
             if (frecuencia.includes('mensual')) fechaBase.setMonth(fechaBase.getMonth() + numeroCuotas);
@@ -338,22 +399,22 @@ async function ejecutarMoraManualMovil(tipo, idCredito, cantidadASumar, saldoAct
             else fechaBase.setDate(fechaBase.getDate() + numeroCuotas);
         }
 
-        // Sumamos el nuevo periodo desde ese vencimiento original
         if (frecuencia.includes('mensual')) {
             fechaBase.setMonth(fechaBase.getMonth() + 1);
         } else {
             fechaBase.setDate(fechaBase.getDate() + diasExtension);
         }
-        // 🛡️ Garantizar que la nueva fecha sea futura para que salga de Alertas de Cartera en el 1er clic
-     const hoyCheck = new Date();
-     hoyCheck.setHours(0, 0, 0, 0);
-     while (fechaBase <= hoyCheck) {
-         if (frecuencia.includes('mensual')) {
-             fechaBase.setMonth(fechaBase.getMonth() + 1);
-         } else {
-             fechaBase.setDate(fechaBase.getDate() + diasExtension);
-         }
-     }
+
+        const hoyCheck = new Date();
+        hoyCheck.setHours(0, 0, 0, 0);
+        while (fechaBase <= hoyCheck) {
+            if (frecuencia.includes('mensual')) {
+                fechaBase.setMonth(fechaBase.getMonth() + 1);
+            } else {
+                fechaBase.setDate(fechaBase.getDate() + diasExtension);
+            }
+        }
+
         const año = fechaBase.getFullYear(), mes = String(fechaBase.getMonth() + 1).padStart(2, '0'), dia = String(fechaBase.getDate()).padStart(2, '0');
         const nuevaFechaVencimiento = `${año}-${mes}-${dia}`;
 
@@ -371,13 +432,25 @@ async function ejecutarMoraManualMovil(tipo, idCredito, cantidadASumar, saldoAct
             detalle: `Mora aplicada (Móvil). Nuevo ciclo extendido por ${diasExtension} días. Vence: ${dia}/${mes}/${año}.`
         });
 
-        if (confirm(`💰 MORA APLICADA\n\n¿Deseas enviar la notificación por SMS al cliente?`)) {
+        // 🪟 VENTANA MODERNA DE 4 BOTONES
+        const nombreModal = `${credito.clientes?.nombres || ''} ${credito.clientes?.apellidos || ''}`.trim().toUpperCase();
+        const canalElegido = typeof window.elegirCanalComunicacionAlpha === 'function'
+            ? await window.elegirCanalComunicacionAlpha({
+                titulo: tipo === 'capital' ? 'Notificar Mora sobre Capital' : 'Notificar Mora sobre Saldo',
+                subtitulo: `👤 ${nombreModal} • Multa $${parseFloat(cantidadASumar).toFixed(2)}`,
+                conImagen: false
+            })
+            : 'ninguno';
+
+        if (canalElegido !== 'ninguno') {
             const accionSMS = tipo === 'capital' ? 'mora_capital' : 'mora_saldo';
-            await window.notificarResolucionManualSMSMovil(credito.clientes, etiquetaCRE, accionSMS, cantidadASumar, nuevoSaldo);
-            await window.notificarResolucionManualSMSMovil({ ...credito.clientes, whatsapp: "0939836191" }, etiquetaCRE, accionSMS, cantidadASumar, nuevoSaldo);
+            await window.notificarResolucionManualSMSMovil(credito.clientes, etiquetaCRE, accionSMS, cantidadASumar, nuevoSaldo, "", null, canalElegido);
+        } else if (typeof window.mostrarToastAlpha === 'function') {
+            window.mostrarToastAlpha(`✅ Mora aplicada. Renovado por ${diasExtension} días.`, 'ok');
+        } else {
+            alert(`✅ Proceso completado. Renovado por ${diasExtension} días.`);
         }
 
-        alert(`✅ Proceso completado. Renovado por ${diasExtension} días.`);
         document.getElementById('modal-sancion-alpha-movil')?.remove();
         refrescarVistasTrasMora();
     } catch (e) {
@@ -392,7 +465,10 @@ window.perdonarMoraEsteMesMovil = async function(idCredito, etiquetaCRE) {
     if (!confirm("🛡️ ¿Desea PERDONAR LA MORA y extender la fecha sin multas?")) return;
     try {
         const supa = window.supabaseClient;
-        const { data: credito, error: errBusq } = await supa.from('creditos').select('total_pagar, monto_mora, num_cuotas, frecuencia_pago, clientes(nombres, apellidos, cedula, whatsapp), historial_pagos(abono_total)').eq('id', idCredito).single();
+        const { data: credito, error: errBusq } = await supa
+            .from('creditos')
+            .select('total_pagar, monto_mora, num_cuotas, frecuencia_pago, clientes(nombres, apellidos, cedula, whatsapp), historial_pagos(abono_total)')
+            .eq('id', idCredito).single();
         if (errBusq) throw errBusq;
 
         const totalAbonado = (credito.historial_pagos || []).reduce((s, p) => s + (parseFloat(p.abono_total) || 0), 0);
@@ -418,12 +494,24 @@ window.perdonarMoraEsteMesMovil = async function(idCredito, etiquetaCRE) {
             detalle: `Perdón manual (Móvil). Extendido por ${txt}. Vence: ${dia}/${mes}/${año}.`
         });
 
-        if (confirm(`🛡️ PERDÓN APLICADO\n\n¿Deseas enviar SMS al cliente informándole su nuevo plazo?`)) {
-            await window.notificarResolucionManualSMSMovil(credito.clientes, etiquetaCRE, 'perdonar', txt, saldoReal);
-            await window.notificarResolucionManualSMSMovil({ ...credito.clientes, whatsapp: "0939836191" }, etiquetaCRE, 'perdonar', txt, saldoReal);
+        // 🪟 VENTANA MODERNA DE 4 BOTONES
+        const nombreModal = `${credito.clientes?.nombres || ''} ${credito.clientes?.apellidos || ''}`.trim().toUpperCase();
+        const canalElegido = typeof window.elegirCanalComunicacionAlpha === 'function'
+            ? await window.elegirCanalComunicacionAlpha({
+                titulo: 'Notificar Perdón de Mora',
+                subtitulo: `👤 ${nombreModal} • Extensión: ${txt}`,
+                conImagen: false
+            })
+            : 'ninguno';
+
+        if (canalElegido !== 'ninguno') {
+            await window.notificarResolucionManualSMSMovil(credito.clientes, etiquetaCRE, 'perdonar', txt, saldoReal, "", null, canalElegido);
+        } else if (typeof window.mostrarToastAlpha === 'function') {
+            window.mostrarToastAlpha(`✅ Cliente perdonado. Plazo extendido por ${txt}.`, 'ok');
+        } else {
+            alert(`✅ Cliente perdonado. Plazo extendido por ${txt}.`);
         }
 
-        alert(`✅ Cliente perdonado. Plazo extendido por ${txt}.`);
         document.getElementById('modal-sancion-alpha-movil')?.remove();
         refrescarVistasTrasMora();
     } catch (e) {
@@ -435,7 +523,10 @@ window.renovarPlazoCreditoMovil = async function(idCredito, etiquetaCRE) {
     if (!confirm("🔄 RENOVACIÓN DE PLAZO\n\nGenerará el nuevo interés sobre el saldo restante y extenderá el vencimiento.\n\n¿Proceder?")) return;
     try {
         const supa = window.supabaseClient;
-        const { data: credito, error: errBusq } = await supa.from('creditos').select('monto_mora, total_pagar, tasa_interes, num_cuotas, frecuencia_pago, valor_cuota, clientes(nombres, apellidos, cedula, whatsapp), historial_pagos(abono_total)').eq('id', idCredito).single();
+        const { data: credito, error: errBusq } = await supa
+            .from('creditos')
+            .select('monto_mora, total_pagar, tasa_interes, num_cuotas, frecuencia_pago, valor_cuota, clientes(nombres, apellidos, cedula, whatsapp), historial_pagos(abono_total)')
+            .eq('id', idCredito).single();
         if (errBusq) throw errBusq;
 
         const totalAbonado = (credito.historial_pagos || []).reduce((s, p) => s + (parseFloat(p.abono_total) || 0), 0);
@@ -472,12 +563,33 @@ window.renovarPlazoCreditoMovil = async function(idCredito, etiquetaCRE) {
             detalle: `Renovación (Móvil) sobre $${saldoReal.toFixed(2)}. Interés: $${nuevoInteres.toFixed(2)}. Vence: ${dia}/${mes}/${año}.`
         });
 
-        if (confirm(`✅ REFINANCIADO\n\nNuevo Saldo: $${nuevoSaldo.toFixed(2)}\nVence: ${dia}/${mes}/${año}\n\n¿Enviar SMS al cliente?`)) {
-            await window.notificarResolucionManualSMSMovil(credito.clientes, etiquetaCRE, 'mora_saldo', nuevoInteres, nuevoSaldo);
-            await window.notificarResolucionManualSMSMovil({ ...credito.clientes, whatsapp: "0939836191" }, etiquetaCRE, 'mora_saldo', nuevoInteres, nuevoSaldo);
+        // 🪟 VENTANA MODERNA DE 4 BOTONES
+        const nombreModal = `${credito.clientes?.nombres || ''} ${credito.clientes?.apellidos || ''}`.trim().toUpperCase();
+        const canalElegido = typeof window.elegirCanalComunicacionAlpha === 'function'
+            ? await window.elegirCanalComunicacionAlpha({
+                titulo: 'Notificar Renovación de Plazo',
+                subtitulo: `👤 ${nombreModal} • Nuevo Saldo: $${nuevoSaldo.toFixed(2)}`,
+                conImagen: false
+            })
+            : 'ninguno';
+
+        if (canalElegido !== 'ninguno') {
+            await window.notificarResolucionManualSMSMovil(
+                credito.clientes,
+                etiquetaCRE,
+                'renovar',
+                nuevoInteres,
+                nuevoSaldo,
+                `${txt}|${dia}/${mes}/${año}`,
+                null,
+                canalElegido
+            );
+        } else if (typeof window.mostrarToastAlpha === 'function') {
+            window.mostrarToastAlpha('✅ Refinanciamiento completado.', 'ok');
+        } else {
+            alert("✅ Refinanciamiento completado.");
         }
 
-        alert("✅ Refinanciamiento completado.");
         document.getElementById('modal-sancion-alpha-movil')?.remove();
         refrescarVistasTrasMora();
     } catch (e) {
@@ -538,7 +650,10 @@ window.alternarCongelamientoMovil = async function(idCredito, nuevoEstado, etiqu
 
     try {
         const supa = window.supabaseClient;
-        const { data: credito, error: errBusq } = await supa.from('creditos').select('monto_capital, valor_cuota, frecuencia_pago, total_pagar, num_cuotas, clientes(nombres, apellidos, cedula, whatsapp)').eq('id', idCredito).single();
+        const { data: credito, error: errBusq } = await supa
+            .from('creditos')
+            .select('monto_capital, valor_cuota, frecuencia_pago, total_pagar, num_cuotas, clientes(nombres, apellidos, cedula, whatsapp)')
+            .eq('id', idCredito).single();
         if (errBusq) throw errBusq;
 
         const datosGuardar = { estado: nuevoEstado, acuerdo_pago: notaAcuerdo };
@@ -553,13 +668,34 @@ window.alternarCongelamientoMovil = async function(idCredito, nuevoEstado, etiqu
         const { error } = await supa.from('creditos').update(datosGuardar).eq('id', idCredito);
         if (error) throw error;
 
+        // 🪟 VENTANA MODERNA DE 4 BOTONES
+        const nombreModal = `${credito.clientes?.nombres || ''} ${credito.clientes?.apellidos || ''}`.trim().toUpperCase();
+        const canalElegido = typeof window.elegirCanalComunicacionAlpha === 'function'
+            ? await window.elegirCanalComunicacionAlpha({
+                titulo: nuevoEstado === 'congelado' ? 'Notificar Cuenta Congelada' : 'Notificar Reactivación de Cuenta',
+                subtitulo: `👤 ${nombreModal}${notaAcuerdo ? ` • Convenio: ${notaAcuerdo}` : ''}`,
+                conImagen: false
+            })
+            : 'ninguno';
+
         const accion = nuevoEstado === 'congelado' ? 'congelar' : 'descongelar';
-        if (confirm(`¿Deseas enviar SMS al cliente notificando que su cuenta fue ${nuevoEstado === 'congelado' ? 'CONGELADA' : 'DESCONGELADA'}?`)) {
-            await window.notificarResolucionManualSMSMovil(credito.clientes, etiquetaCRE, accion, 0, saldoAmarilloReal, notaAcuerdo, nuevoEstado === 'activo' ? credito : null);
-            await window.notificarResolucionManualSMSMovil({ ...credito.clientes, whatsapp: "0939836191" }, etiquetaCRE, accion, 0, saldoAmarilloReal, notaAcuerdo, nuevoEstado === 'activo' ? credito : null);
+        if (canalElegido !== 'ninguno') {
+            await window.notificarResolucionManualSMSMovil(
+                credito.clientes,
+                etiquetaCRE,
+                accion,
+                0,
+                saldoAmarilloReal,
+                notaAcuerdo,
+                nuevoEstado === 'activo' ? credito : null,
+                canalElegido
+            );
+        } else if (typeof window.mostrarToastAlpha === 'function') {
+            window.mostrarToastAlpha(nuevoEstado === 'congelado' ? '🧊 Cuenta CONGELADA exitosamente.' : '🔥 Cuenta DESCONGELADA.', 'ok');
+        } else {
+            alert(nuevoEstado === 'congelado' ? "🧊 Cuenta CONGELADA exitosamente." : "🔥 Cuenta DESCONGELADA.");
         }
 
-        alert(nuevoEstado === 'congelado' ? "🧊 Cuenta CONGELADA exitosamente." : "🔥 Cuenta DESCONGELADA.");
         document.getElementById('modal-sancion-alpha-movil')?.remove();
         refrescarVistasTrasMora();
     } catch (e) {
@@ -603,11 +739,11 @@ window.verHistorialMorasMovil = async function(idCredito, nombreCliente) {
         alert("❌ Error al cargar historial.");
     }
 };
+
 // =========================================================================
-// 📲 MOTOR DE AVISO DE GRACIA MÓVIL - CALENDARIO EXACTO V4
+// 📲 MOTOR DE AVISO DE GRACIA MÓVIL (WHATSAPP + SMS - CALENDARIO EXACTO V4)
 // =========================================================================
 window.enviarAvisoGraciaSMSMovil = async function(idCredito, nombreCliente, saldoActual, etiquetaCRE, refBancaria) {
-    if (!confirm(`📲 ¿Enviar Aviso de Periodo de Gracia por SMS a ${nombreCliente}?`)) return;
     try {
         const supa = window.supabaseClient;
         const { data: credito, error } = await supa
@@ -620,7 +756,6 @@ window.enviarAvisoGraciaSMSMovil = async function(idCredito, nombreCliente, sald
         const whatsapp = credito.clientes?.whatsapp;
         if (!whatsapp) { alert("❌ Este cliente no tiene número registrado."); return; }
 
-        // 🔥 MISMA FÓRMULA EXACTA DEL DASHBOARD Y PC (SIN DESFASE HORARIO) 🔥
         const ahora = new Date();
         const hoyLimpiado = new Date(ahora.getFullYear(), ahora.getMonth(), ahora.getDate());
 
@@ -628,7 +763,7 @@ window.enviarAvisoGraciaSMSMovil = async function(idCredito, nombreCliente, sald
         const numeroCuotas = parseInt(credito.num_cuotas) || 30;
         const frecuencia = (credito.frecuencia_pago || '').toLowerCase();
 
-        let multiplicador = 1; // Por defecto diario
+        let multiplicador = 1;
         if (frecuencia.includes('semanal')) multiplicador = 7;
         else if (frecuencia.includes('quincenal')) multiplicador = 15;
         else if (frecuencia.includes('mensual')) multiplicador = 30;
@@ -662,27 +797,56 @@ window.enviarAvisoGraciaSMSMovil = async function(idCredito, nombreCliente, sald
 
         const limiteLimpiado = new Date(fLim.getFullYear(), fLim.getMonth(), fLim.getDate());
         const diasVenc = Math.max(1, Math.round((hoyLimpiado.getTime() - limiteLimpiado.getTime()) / (1000 * 60 * 60 * 24)));
+        const saldoFormateado = parseFloat(saldoActual || 0).toFixed(2);
+
+        // 🪟 VENTANA MODERNA DE 4 BOTONES (Reemplaza al confirm viejo)
+        const canalElegido = typeof window.elegirCanalComunicacionAlpha === 'function'
+            ? await window.elegirCanalComunicacionAlpha({
+                titulo: 'Enviar Aviso de Periodo de Gracia',
+                subtitulo: `👤 ${nombreCliente} • Saldo $${saldoFormateado} (${diasVenc} días atraso)`,
+                conImagen: false
+            })
+            : 'ninguno';
+
+        if (canalElegido === 'ninguno') return;
 
         let fEmiTxt = fEmi.toLocaleDateString('es-ES', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
         fEmiTxt = fEmiTxt.charAt(0).toUpperCase() + fEmiTxt.slice(1);
 
         const dias = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
         const meses = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
-        let h = ahora.getHours(); const m = String(ahora.getMinutes()).padStart(2, '0');
-        const ampm = h >= 12 ? 'p. m.' : 'a. m.'; h = h % 12 || 12;
+        let h = ahora.getHours();
+        const m = String(ahora.getMinutes()).padStart(2, '0');
+        const ampm = h >= 12 ? 'p. m.' : 'a. m.';
+        h = h % 12 || 12;
         const fechaHoraSMS = `${dias[ahora.getDay()]} ${String(ahora.getDate()).padStart(2, '0')}/${meses[ahora.getMonth()]}/${String(ahora.getFullYear()).slice(-2)} | ${String(h).padStart(2, '0')}:${m} ${ampm}`;
 
         const refLimpia = (refBancaria || '').replace(/^REF:\s*/i, '').split('|')[0].trim();
         const matchCod = (etiquetaCRE || '').match(/\[(.*?)\]/);
         const cifradoFinal = (matchCod && matchCod[1]) ? ` | CRE #${matchCod[1]}` : "";
 
-        const saldoFormateado = parseFloat(saldoActual || 0).toFixed(2);
+        // 📲 Formato Compacto para SMS
+        const msjSMS = `=== SISTEMA ALPHA (Aviso) ===\n${fechaHoraSMS}\n\n🆔 Ref: ${refLimpia}${cifradoFinal}\n👤 Cliente: ${nombreCliente}\n\nHola, este es un recordatorio automático. Le informamos que su crédito por el saldo de $${saldoFormateado}, emitido el pasado ${fEmiTxt}, ha superado su fecha límite de pago hace ${diasVenc} días.\n\n🛡️ Estado actual: PERIODO DE GRACIA.\n\nPara evitar que el sistema le aplique multas y recargos financieros, le invitamos a regularizar su cuenta. ¡Agradecemos su puntualidad!\n\n🚫 NO RESPONDER A ESTE MENSAJE AUTOMÁTICO.`;
 
-        const msj = `=== SISTEMA ALPHA (Aviso) ===\n${fechaHoraSMS}\n\n🆔 Ref: ${refLimpia}${cifradoFinal}\n👤 Cliente: ${nombreCliente}\n\nHola, este es un recordatorio automático. Le informamos que su crédito por el saldo de $${saldoFormateado}, emitido el pasado ${fEmiTxt}, ha superado su fecha límite de pago hace ${diasVenc} días.\n\n🛡️ Estado actual: PERIODO DE GRACIA.\n\nPara evitar que el sistema le aplique multas y recargos financieros, le invitamos a regularizar su cuenta. ¡Agradecemos su puntualidad!\n\n🚫 NO RESPONDER A ESTE MENSAJE AUTOMÁTICO.`;
+        // 💬 Formato Ejecutivo para WhatsApp
+        const msjWA = `🏛️ *SISTEMA ALPHA — RECORDATORIO DE PAGO*\n📅 _${fechaHoraTxt}_\n━━━━━━━━━━━━━━━━━━━━\n🆔 *Ref:* \`${refLimpia}${cifradoFinal}\`\n👤 *Cliente:* ${nombreCliente}\n\n⏳ *AVISO DE PERIODO DE GRACIA*\nEstimado cliente, le recordamos de manera preventiva que su crédito emitido el *${fEmiTxt}* presenta un retraso de *${diasVenc} día(s)*:\n\n💰 *Saldo Pendiente:* *$${saldoFormateado}*\n🛡️ *Estado Actual:* *PERIODO DE GRACIA*\n\n✨ _Le invitamos a regularizar su cuenta cuanto antes para evitar que el sistema aplique multas y recargos financieros._\n━━━━━━━━━━━━━━━━━━━━\n🙏 ¡Agradecemos su puntualidad y confianza!\n🚫 _Mensaje automático — Por favor no responder._`;
 
-        await enviarSMSMoraMovil(whatsapp.toString(), msj);
-        await enviarSMSMoraMovil("0939836191", msj);
-        alert(`✅ Aviso enviado a ${nombreCliente} (${diasVenc} días de atraso).`);
+        if (typeof window.enviarComunicacionAlpha === 'function') {
+            await window.enviarComunicacionAlpha({
+                canal: canalElegido,
+                telefono: whatsapp.toString(),
+                nombreCliente: nombreCliente,
+                mensajeSMS: msjSMS,
+                mensajeWA: msjWA,
+                copiaGerenteSMS: true,
+                etiquetaCopiaGerente: '[COPIA AVISO GRACIA]'
+            });
+        } else {
+            await enviarSMSMoraMovil(whatsapp.toString(), msjSMS);
+            await enviarSMSMoraMovil("0939836191", msjSMS);
+            alert(`✅ Aviso enviado a ${nombreCliente} (${diasVenc} días de atraso).`);
+        }
+
         document.getElementById('modal-sancion-alpha-movil')?.remove();
     } catch (e) {
         alert("❌ Error al enviar aviso: " + e.message);
