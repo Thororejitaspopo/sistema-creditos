@@ -147,8 +147,6 @@ async function guardarNuevoCredito() {
     // BLOCK 1: CAPTURA DE DATOS DESDE LA INTERFAZ HTML
     const selectorCliente = document.getElementById('cred-cliente-id');
     const clienteId = selectorCliente.value;
-    
-    const nombreCliente = selectorCliente.options[selectorCliente.selectedIndex].text;
 
     const monto = parseFloat(document.getElementById('cred-monto').value);
     const tasa = parseFloat(document.getElementById('cred-tasa-interes').value);
@@ -174,16 +172,13 @@ async function guardarNuevoCredito() {
     // =========================================================================
     // 🔥 BLOCK 4.5: CÁLCULO DE FECHA DE VENCIMIENTO INICIAL (EL CEREBRO DEL RADAR) 🔥
     // =========================================================================
-    // Obtenemos la modalidad elegida por el operador
     const modalidadText = document.getElementById('cred-modalidad').options[document.getElementById('cred-modalidad').selectedIndex].text.toUpperCase();
-    
-    // Por defecto nace en NULL (Perfecto para los Diarios)
-    let fechaVencimientoCalculada = null; 
-    
-    // Si NO es diario, calculamos la fecha de su primera cuota para la Ruta de Cobro
+
+    let fechaVencimientoCalculada = null;
+
     if (!modalidadText.includes('DIARIO')) {
         const fechaNacimiento = new Date();
-        
+
         if (modalidadText.includes('SEMANAL')) {
             fechaNacimiento.setDate(fechaNacimiento.getDate() + 7);
         } else if (modalidadText.includes('QUINCENAL')) {
@@ -191,8 +186,7 @@ async function guardarNuevoCredito() {
         } else if (modalidadText.includes('MENSUAL')) {
             fechaNacimiento.setMonth(fechaNacimiento.getMonth() + 1);
         }
-        
-        // Formateamos a 'YYYY-MM-DD' para Supabase
+
         fechaVencimientoCalculada = fechaNacimiento.toISOString().split('T')[0];
     }
     // =========================================================================
@@ -214,7 +208,7 @@ async function guardarNuevoCredito() {
 
         const { data: infoCliente, error: errorCliente } = await supabaseClient
             .from('clientes')
-            .select('nivel, limite_creditos, whatsapp, nombres, apellidos, cedula') 
+            .select('nivel, limite_creditos, whatsapp, nombres, apellidos, cedula')
             .eq('id', parseInt(clienteId))
             .single();
 
@@ -235,7 +229,7 @@ async function guardarNuevoCredito() {
             return;
         }
 
-        const numeroCredito = creditosCliente.length + 1; 
+        const numeroCredito = creditosCliente.length + 1;
 
         // BLOCK 5: REGISTRO DEL CRÉDITO EN SUPABASE
         const { data: resultadoCredito, error } = await supabaseClient
@@ -255,8 +249,7 @@ async function guardarNuevoCredito() {
                     usuario_registro: 'Administrador',
                     frecuencia_pago: document.getElementById('cred-modalidad').options[document.getElementById('cred-modalidad').selectedIndex].text,
                     forma_entrega: document.getElementById('cred-forma-entrega').options[document.getElementById('cred-forma-entrega').selectedIndex].text,
-                    // 🔥 INYECTAMOS LA FECHA CALCULADA AQUÍ 🔥
-                    fecha_vencimiento_actual: fechaVencimientoCalculada 
+                    fecha_vencimiento_actual: fechaVencimientoCalculada
                 }
             ])
             .select();
@@ -267,7 +260,7 @@ async function guardarNuevoCredito() {
 
         // BLOCK 6: DESCUENTO DE DINERO DE LA CAJA SELECCIONADA
         const nuevoSaldoCaja = parseFloat(caja.saldo_actual) - monto;
-        
+
         const { error: errorUpdateCaja } = await supabaseClient
             .from('cajas_capital')
             .update({ saldo_actual: nuevoSaldoCaja })
@@ -279,7 +272,7 @@ async function guardarNuevoCredito() {
         const inicialA = infoCliente.apellidos.charAt(0).toUpperCase();
         const ultimos4 = infoCliente.cedula.slice(-4);
         const codigoClienteBancario = `${inicialN}${inicialA}-${ultimos4}`;
-        
+
         const codigoCifrado = typeof cifrarNumeroCredito === 'function' ? cifrarNumeroCredito(numeroCredito).toUpperCase() : '?';
 
         const codigoCreditoOficial = `${codigoClienteBancario} | CRE #${numeroCredito} [${codigoCifrado}]`;
@@ -292,63 +285,81 @@ async function guardarNuevoCredito() {
             .insert([{
                 caja_id: parseInt(cajaId),
                 credito_id: nuevoCreditoId,
-                monto: -monto, 
+                monto: -monto,
                 concepto: `DESEMBOLSO: ${codigoCreditoOficial} - ${nombreCompletoHistorial}`
             }]);
 
         if (errorHistorial) throw errorHistorial;
 
-        alert(`🚀 ¡${codigoCreditoOficial} aprobado, registrado y descontado con éxito!`);
-        
         // =========================================================================
-        // 🟢 NUEVO: ¡DISPARO AUTOMÁTICO DE SMS VOUCHER (VÍA MACRODROID)!
+        // 📡 BLOCK 8: ENVÍO UNIFICADO DE VOUCHER (WHATSAPP / SMS / AMBOS)
         // =========================================================================
-        if (infoCliente.whatsapp && typeof enviarSMSAutomatico === 'function') {
-            const nombreLimpio = nombreCompletoHistorial;
-            
-            const modalidadSelect = document.getElementById('cred-modalidad');
-            let modalidadNombre = modalidadSelect ? modalidadSelect.options[modalidadSelect.selectedIndex].text : "Fija";
-            modalidadNombre = modalidadNombre.replace(/.*Cobro\s+/i, "");
+        const canalElegido = typeof window.elegirCanalComunicacionAlpha === 'function'
+            ? await window.elegirCanalComunicacionAlpha({
+                titulo: `Crédito Aprobado — ${codigoCreditoSMS}`,
+                subtitulo: `👤 ${nombreCompletoHistorial} • Capital $${monto.toFixed(2)}`,
+                conImagen: false
+            })
+            : 'sms';
 
-            // 🔥 FORMULA ALPHA SMS COMPACTA (Sábado 19/septiembre/2026 | 10:56 a.m.)
-            const ahora = new Date();
-            const dias = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
-            const meses = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
-            
-            const diaSemana = dias[ahora.getDay()];
-            const numDia = String(ahora.getDate()).padStart(2, '0');
-            const mesNombre = meses[ahora.getMonth()];
-            const anio = ahora.getFullYear();
-            
-            let horas = ahora.getHours();
-            let minutos = String(ahora.getMinutes()).padStart(2, '0');
-            const ampm = horas >= 12 ? 'p.m.' : 'a.m.'; // <-- SIN ESPACIO PARA QUE NO SALTE LA LÍNEA
-            horas = horas % 12; horas = horas ? horas : 12;
-            horas = String(horas).padStart(2, '0');
-            
-            const fechaHoraSMS = `${diaSemana} ${numDia}/${mesNombre}/${anio} | ${horas}:${minutos} ${ampm}`;
+        if (canalElegido !== 'ninguno') {
+            if (infoCliente.whatsapp) {
+                const nombreLimpio = nombreCompletoHistorial;
 
-            const mensajeVoucher = `=== SISTEMA ALPHA ===\n${fechaHoraSMS}\n\n🆔 Ref: ${codigoCreditoSMS}\n👤 Cliente: ${nombreLimpio}\n\n💰 Monto: $${monto.toFixed(2)}\n💵 Cuota: $${valorCuota.toFixed(2)}\n🔄 Modalidad: ${modalidadNombre}\n📊 Total: $${totalPagar.toFixed(2)}\n🔢 Cuotas: ${cuotas}\n\nConserva este msj. ¡Gracias!\n🚫 POR FAVOR, NO RESPONDER A ESTE MENSAJE.`;
-            
-            // 1. Envía el mensaje original e impecable al cliente
-            await enviarSMSAutomatico(infoCliente.whatsapp, mensajeVoucher);
+                const modalidadSelect = document.getElementById('cred-modalidad');
+                let modalidadNombre = modalidadSelect ? modalidadSelect.options[modalidadSelect.selectedIndex].text : "Fija";
+                modalidadNombre = modalidadNombre.replace(/.*Cobro\s+/i, "").replace("📅", "").trim();
 
-            // 🕒 PAUSA DE 2 SEGUNDOS: Evitamos que el chip bloquee los mensajes
-            await new Promise(resolve => setTimeout(resolve, 2000));
+                const ahora = new Date();
+                const dias = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
+                const meses = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
 
-            // 2. 🔥 COPIA DE AUDITORÍA PARA EL GERENTE
-            const numeroGerente = "0939836191"; // <-- ¡RECUERDE PONER SU NÚMERO REAL AQUÍ!
-            if (infoCliente.whatsapp !== numeroGerente) {
-                await enviarSMSAutomatico(numeroGerente, `[COPIA NUEVO CRÉDITO]\n\n${mensajeVoucher}`);
+                const diaSemana = dias[ahora.getDay()];
+                const numDia = String(ahora.getDate()).padStart(2, '0');
+                const mesNombre = meses[ahora.getMonth()];
+                const anio = ahora.getFullYear();
+
+                let horas = ahora.getHours();
+                const minutos = String(ahora.getMinutes()).padStart(2, '0');
+                const ampm = horas >= 12 ? 'p.m.' : 'a.m.';
+                horas = horas % 12 || 12;
+
+                const fechaHoraTxt = `${diaSemana} ${numDia}/${mesNombre}/${anio} | ${String(horas).padStart(2, '0')}:${minutos} ${ampm}`;
+
+                // 📲 Formato Compacto para SMS
+                const mensajeVoucherSMS = `=== SISTEMA ALPHA ===\n${fechaHoraTxt}\n\n🆔 Ref: ${codigoCreditoSMS}\n👤 Cliente: ${nombreLimpio}\n\n💰 Monto: $${monto.toFixed(2)}\n💵 Cuota: $${valorCuota.toFixed(2)}\n🔄 Modalidad: ${modalidadNombre}\n📊 Total: $${totalPagar.toFixed(2)}\n🔢 Cuotas: ${cuotas}\n\nConserva este msj. ¡Gracias!\n🚫 POR FAVOR, NO RESPONDER A ESTE MENSAJE.`;
+
+                // 💬 Formato Ejecutivo para WhatsApp
+                const mensajeVoucherWA = `🏛️ *SISTEMA ALPHA — CONTRATO APROBADO*\n📅 _${fechaHoraTxt}_\n━━━━━━━━━━━━━━━━━━━━\n🆔 *Ref:* \`${codigoCreditoSMS}\`\n👤 *Cliente:* ${nombreLimpio}\n\n🎉 *¡SU CRÉDITO HA SIDO DESEMBOLSADO!*\nEstimado cliente, aquí tiene el respaldo oficial de las condiciones de su contrato:\n\n💰 *Capital Entregado:* *$${monto.toFixed(2)}*\n💵 *Valor de Cuota:* *$${valorCuota.toFixed(2)}*\n🔄 *Modalidad:* ${modalidadNombre}\n📊 *Total a Pagar:* *$${totalPagar.toFixed(2)}*\n🔢 *N° de Cuotas:* ${cuotas}\n━━━━━━━━━━━━━━━━━━━━\n📌 _Conserve este comprobante digital para su control._\n🙏 ¡Gracias por su confianza!\n\n🚫 _Mensaje automático — Por favor no responder._`;
+
+                if (typeof window.enviarComunicacionAlpha === 'function') {
+                    await window.enviarComunicacionAlpha({
+                        canal: canalElegido,
+                        telefono: infoCliente.whatsapp,
+                        nombreCliente: nombreLimpio,
+                        mensajeSMS: mensajeVoucherSMS,
+                        mensajeWA: mensajeVoucherWA,
+                        copiaGerenteSMS: true,
+                        etiquetaCopiaGerente: '[COPIA NUEVO CRÉDITO]'
+                    });
+                } else if (typeof enviarSMSAutomatico === 'function') {
+                    await enviarSMSAutomatico(infoCliente.whatsapp, mensajeVoucherSMS);
+                }
+            } else {
+                alert(`🚀 ¡${codigoCreditoOficial} aprobado!\n\n⚠️ No se envió comprobante porque este cliente no tiene teléfono registrado.`);
             }
+        } else if (typeof window.mostrarToastAlpha === 'function') {
+            window.mostrarToastAlpha(`🚀 ¡${codigoCreditoOficial} aprobado y descontado con éxito!`, 'ok');
+        } else {
+            alert(`🚀 ¡${codigoCreditoOficial} aprobado, registrado y descontado con éxito!`);
         }
-        
+
         if (typeof window.cargarHistorialCreditos === 'function') {
             window.cargarHistorialCreditos();
         } else if (typeof cargarHistorialCreditos === 'function') {
             cargarHistorialCreditos();
         }
-        
+
         // BLOCK 9: LIMPIEZA
         document.getElementById('cred-cliente-id').value = '';
         document.getElementById('cred-monto').value = '';
@@ -811,7 +822,7 @@ async function abrirModalEdicion(idCredito) {
 // 3. GUARDAR LA EDICIÓN EN SUPABASE Y CAJA (PRODUCCIÓN BLINDADA)
 // ==========================================
 // ==========================================
-// 3. GUARDAR LA EDICIÓN EN SUPABASE Y CAJA (PRODUCCIÓN BLINDADA)
+// 3. GUARDAR LA EDICIÓN EN SUPABASE Y CAJA (CENTRAL UNIFICADA ALPHA)
 // ==========================================
 async function guardarEdicion() {
     const id = document.getElementById('edit-id-credito').value;
@@ -822,10 +833,10 @@ async function guardarEdicion() {
         return;
     }
 
-    // A. Obtener los datos originales completos (¡Inyectamos cliente_id!)
+    // A. Obtener los datos originales completos
     const { data: creditoOriginal, error: errFetch } = await supabaseClient
         .from('creditos')
-        .select('tasa_interes, monto_capital, caja_id, valor_cuota, cliente_id') 
+        .select('tasa_interes, monto_capital, caja_id, valor_cuota, cliente_id')
         .eq('id', id)
         .single();
 
@@ -834,8 +845,7 @@ async function guardarEdicion() {
         return;
     }
 
-    // --- ENTRADA DEL MOTOR DE CÓDIGO BANCARIO ---
-    // Traemos los datos de identidad del cliente inmediatamente para la auditoría y el SMS
+    // --- MOTOR DE CÓDIGO BANCARIO ---
     const { data: cliInfo, error: errCli } = await supabaseClient
         .from('clientes')
         .select('nombres, apellidos, cedula, whatsapp')
@@ -852,28 +862,23 @@ async function guardarEdicion() {
     const ultimos4 = cliInfo.cedula.slice(-4);
     const codigoClienteBancario = `${inicialN}${inicialA}-${ultimos4}`;
 
-    // Buscamos la posición cronológica de este crédito en el historial del cliente
     const { data: todosCreditos } = await supabaseClient
         .from('creditos')
         .select('id')
         .eq('cliente_id', creditoOriginal.cliente_id)
         .order('id', { ascending: true });
-    
+
     let numeroCredito = 1;
     if (todosCreditos) {
         const index = todosCreditos.findIndex(c => c.id === Number(id));
         if (index !== -1) numeroCredito = index + 1;
     }
-    
-    // 🔑 CIFRADO DE SEGURIDAD PARA LA EDICIÓN
+
     const codigoCifrado = typeof cifrarNumeroCredito === 'function' ? cifrarNumeroCredito(numeroCredito).toUpperCase() : '?';
 
-    // 🛡️ SEPARACIÓN DE CÓDIGOS (INTERNO VS CLIENTE)
-    const codigoCreditoOficial = `${codigoClienteBancario} | CRE #${numeroCredito} [${codigoCifrado}]`; // Para tu auditoría
-    const codigoCreditoSMS = `${codigoClienteBancario} | CRE #${codigoCifrado}`; // 🎓 SOLO LA LETRA para el cliente
-
+    const codigoCreditoOficial = `${codigoClienteBancario} | CRE #${numeroCredito} [${codigoCifrado}]`;
+    const codigoCreditoSMS = `${codigoClienteBancario} | CRE #${codigoCifrado}`;
     const nombreCompleto = `${cliInfo.nombres.toUpperCase()} ${cliInfo.apellidos.toUpperCase()}`;
-    // --------------------------------------------
 
     const tasa = parseFloat(creditoOriginal.tasa_interes || 0);
     const capitalAnterior = parseFloat(creditoOriginal.monto_capital || 0);
@@ -909,11 +914,11 @@ async function guardarEdicion() {
     // B. Actualizar tabla 'creditos'
     const { error: errCredito } = await supabaseClient
         .from('creditos')
-        .update({ 
+        .update({
             monto_capital: nuevoMonto,
             total_pagar: nuevoTotalPagar,
             saldo_pendiente: nuevoTotalPagar,
-            valor_cuota: nuevoValorCuota 
+            valor_cuota: nuevoValorCuota
         })
         .eq('id', id);
 
@@ -922,67 +927,86 @@ async function guardarEdicion() {
         return;
     }
 
-    // C. Corregir Historial con el nuevo concepto bancario unificado
+    // C. Corregir Historial con el concepto bancario unificado
     let conceptoFinal = `DESEMBOLSO: ${codigoCreditoOficial} - ${nombreCompleto}`;
     if (!conceptoFinal.includes('(CORREGIDO)')) { conceptoFinal += " | 🟡 (CORREGIDO)"; }
 
     await supabaseClient
         .from('historial_capital')
         .update({ monto: -nuevoMonto, concepto: conceptoFinal })
-        .eq('credito_id', Number(id)); 
+        .eq('credito_id', Number(id));
 
     // D. Corregir saldo caja
     const nuevoSaldoActual = saldoDisponible + (capitalAnterior - nuevoMonto);
     await supabaseClient.from('cajas_capital').update({ saldo_actual: nuevoSaldoActual }).eq('id', cajaId);
 
+    // Cerramos primero el modal de edición para que la ventana de 4 botones salga limpia
+    document.getElementById('modal-editar-credito').style.display = 'none';
+
     // =========================================================================
-    // 🟢 ACTUALIZADO: SMS CON IDENTIFICACIÓN EXCLUSIVA Y FECHA SEPARADA
+    // 📡 E. NOTIFICACIÓN UNIFICADA DE EDICIÓN (WHATSAPP / SMS / AMBOS)
     // =========================================================================
     try {
-        const { data: credInfo } = await supabaseClient.from('creditos').select('*').eq('id', id).single();
+        const canalElegido = typeof window.elegirCanalComunicacionAlpha === 'function'
+            ? await window.elegirCanalComunicacionAlpha({
+                titulo: `Notificar modificación — ${codigoCreditoSMS}`,
+                subtitulo: `👤 ${nombreCompleto} • $${capitalAnterior.toFixed(2)} ➡️ $${nuevoMonto.toFixed(2)}`,
+                conImagen: false
+            })
+            : 'sms';
 
-        if (credInfo && cliInfo.whatsapp && typeof enviarSMSAutomatico === 'function') {
-            let modalidadNombre = (credInfo.frecuencia_pago || "Fija").replace(/.*Cobro\s+/i, "").replace("📅", "").trim();
-            
-            // Fecha y hora del evento de modificación
-            const ahora = new Date();
-            const dias = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
-            const meses = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
-            
-            const diaCapitalizado = dias[ahora.getDay()].charAt(0).toUpperCase() + dias[ahora.getDay()].slice(1);
-            const diaNum = String(ahora.getDate()).padStart(2, '0');
-            const mesNombre = meses[ahora.getMonth()];
-            const anioCorto = String(ahora.getFullYear()).slice(-2);
-            
-            const horaFormateada = ahora.toLocaleTimeString('es-EC', { hour: '2-digit', minute: '2-digit' });
-            
-            // Formato exacto manual: Lunes 12/octubre/26 | 10:49 a. m.
-            const fechaHoraSMS = `${diaCapitalizado} ${diaNum}/${mesNombre}/${anioCorto} | ${horaFormateada}`;
-            // Estructura limpia y corporativa con el código en su propia línea (SOLO LETRA PARA EL CLIENTE)
-            const msjMod = `=== SISTEMA ALPHA ===\n${fechaHoraSMS}\n\n🆔 Ref: ${codigoCreditoSMS}\n👤 Cliente: ${nombreCompleto}\n\nHola, los datos de tu credito han sido MODIFICADOS con exito.\n\n💰 Nuevo Monto: $${nuevoMonto.toFixed(2)}\n💵 Nueva Cuota: $${nuevoValorCuota.toFixed(2)}\n🔄 Modalidad: ${modalidadNombre}\n📊 Total: $${nuevoTotalPagar.toFixed(2)}\n🔢 Cuotas: ${credInfo.num_cuotas}\n\nConserva este msj. ¡Gracias!\n🚫 POR FAVOR, NO RESPONDER A ESTE MENSAJE.`;
-            
-           // 🔥 CONFIGURACIÓN DE RESPALDO PARA EL GERENTE
-            const numeroGerente = "0939836191"; // <-- ¡PON TU NÚMERO REAL AQUÍ!
+        if (canalElegido !== 'ninguno') {
+            const { data: credInfo } = await supabaseClient.from('creditos').select('*').eq('id', id).single();
 
-            // 1. Envía el mensaje al cliente
-            await enviarSMSAutomatico(cliInfo.whatsapp, msjMod);
+            if (credInfo && cliInfo.whatsapp) {
+                const modalidadNombre = (credInfo.frecuencia_pago || "Fija").replace(/.*Cobro\s+/i, "").replace("📅", "").trim();
 
-            // 2. Envía la copia al gerente (si el cliente no usó tu número)
-            if (cliInfo.whatsapp !== numeroGerente) {
-                await enviarSMSAutomatico(numeroGerente, `[COPIA EDICIÓN CRÉDITO]\n\n${msjMod}`);
+                const ahora = new Date();
+                const dias = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
+                const meses = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+
+                let horas = ahora.getHours();
+                const minutos = String(ahora.getMinutes()).padStart(2, '0');
+                const ampm = horas >= 12 ? 'p.m.' : 'a.m.';
+                horas = horas % 12 || 12;
+
+                const fechaHoraTxt = `${dias[ahora.getDay()]} ${String(ahora.getDate()).padStart(2, '0')}/${meses[ahora.getMonth()]}/${ahora.getFullYear()} | ${String(horas).padStart(2, '0')}:${minutos} ${ampm}`;
+
+                // 📲 Formato Compacto para SMS
+                const msjModSMS = `=== SISTEMA ALPHA ===\n${fechaHoraTxt}\n\n🆔 Ref: ${codigoCreditoSMS}\n👤 Cliente: ${nombreCompleto}\n\nHola, los datos de tu credito han sido MODIFICADOS con exito.\n\n💰 Nuevo Monto: $${nuevoMonto.toFixed(2)}\n💵 Nueva Cuota: $${nuevoValorCuota.toFixed(2)}\n🔄 Modalidad: ${modalidadNombre}\n📊 Total: $${nuevoTotalPagar.toFixed(2)}\n🔢 Cuotas: ${credInfo.num_cuotas}\n\nConserva este msj. ¡Gracias!\n🚫 POR FAVOR, NO RESPONDER A ESTE MENSAJE.`;
+
+                // 💬 Formato Ejecutivo para WhatsApp
+                const msjModWA = `🏛️ *SISTEMA ALPHA — MODIFICACIÓN DE CONTRATO*\n📅 _${fechaHoraTxt}_\n━━━━━━━━━━━━━━━━━━━━\n🆔 *Ref:* \`${codigoCreditoSMS}\`\n👤 *Cliente:* ${nombreCompleto}\n\n✏️ *ACTUALIZACIÓN DE CONDICIONES DEL CRÉDITO*\nEstimado cliente, le informamos que los datos de su crédito han sido modificados exitosamente:\n\n🔸 *Capital Anterior:* ~$${capitalAnterior.toFixed(2)}~\n✅ *Nuevo Capital:* *$${nuevoMonto.toFixed(2)}*\n💵 *Nueva Cuota:* *$${nuevoValorCuota.toFixed(2)}*\n🔄 *Modalidad:* ${modalidadNombre}\n📊 *Nuevo Total a Pagar:* *$${nuevoTotalPagar.toFixed(2)}*\n🔢 *N° de Cuotas:* ${credInfo.num_cuotas}\n━━━━━━━━━━━━━━━━━━━━\n📌 _Conserve este comprobante actualizado para su control._\n🙏 ¡Gracias por su confianza!\n\n🚫 _Mensaje automático — Por favor no responder._`;
+
+                if (typeof window.enviarComunicacionAlpha === 'function') {
+                    await window.enviarComunicacionAlpha({
+                        canal: canalElegido,
+                        telefono: cliInfo.whatsapp,
+                        nombreCliente: nombreCompleto,
+                        mensajeSMS: msjModSMS,
+                        mensajeWA: msjModWA,
+                        copiaGerenteSMS: true,
+                        etiquetaCopiaGerente: '[COPIA EDICIÓN CRÉDITO]'
+                    });
+                } else if (typeof enviarSMSAutomatico === 'function') {
+                    await enviarSMSAutomatico(cliInfo.whatsapp, msjModSMS);
+                }
+            } else {
+                alert(`✅ ${codigoCreditoOficial} corregido.\n\n⚠️ No se envió notificación porque este cliente no tiene teléfono registrado.`);
             }
+        } else if (typeof window.mostrarToastAlpha === 'function') {
+            window.mostrarToastAlpha(`✅ ${codigoCreditoOficial} corregido e historial actualizado.`, 'ok');
+        } else {
+            alert(`✅ ¡Éxito! ${codigoCreditoOficial} corregido e historial actualizado.`);
         }
-    } catch (errSMS) {
-        console.error("⚠️ Error silencioso en SMS de modificación:", errSMS);
+    } catch (errEnvio) {
+        console.error("⚠️ Error en notificación de modificación:", errEnvio);
     }
 
-    // E. Finalización de interfaz
-    document.getElementById('modal-editar-credito').style.display = 'none';
-    cargarHistorialCreditos(); 
+    // F. Refresco de interfaz
+    cargarHistorialCreditos();
     if (typeof cargarDatosCapital === 'function') cargarDatosCapital();
     if (typeof cargarHistorialCapital === 'function') cargarHistorialCapital();
-
-    alert(`✅ ¡Éxito! ${codigoCreditoOficial} corregido, historial actualizado y SMS enviado.`);
 }
 // =========================================================================
 // MÓDULO DE SEGURIDAD: ANULACIÓN DE CRÉDITOS (Fase 1 - Sin módulo de pagos)
@@ -992,7 +1016,8 @@ async function guardarEdicion() {
 // MÓDULO DE SEGURIDAD: ANULACIÓN CON ARCHIVADO CONTABLE Y SMS DE EVIDENCIA
 // =========================================================================
 // =========================================================================
-// MÓDULO DE SEGURIDAD: ANULACIÓN CON ARCHIVADO CONTABLE Y SMS DE EVIDENCIA
+// =========================================================================
+// MÓDULO DE SEGURIDAD: ANULACIÓN CON ARCHIVADO CONTABLE (CENTRAL ALPHA)
 // =========================================================================
 async function intentarAnularCredito(idCredito, capitalPrestado) {
     const confirmacion = confirm(`⚠️ ATENCIÓN ⚠️\n\n¿Estás seguro de anular el crédito #${idCredito}?\n\nEl sistema devolverá automáticamente los $${capitalPrestado} a su caja de origen y lo enviará al Centro de Depuración.`);
@@ -1005,13 +1030,13 @@ async function intentarAnularCredito(idCredito, capitalPrestado) {
             .select('*')
             .eq('id', idCredito)
             .single();
-        
+
         if (errorInfo) throw errorInfo;
 
         // 2. OBTENER DATOS DEL CLIENTE
         const { data: infoCliente, error: errorCliente } = await supabaseClient
             .from('clientes')
-            .select('nombres, apellidos, cedula, whatsapp') 
+            .select('nombres, apellidos, cedula, whatsapp')
             .eq('id', credito.cliente_id)
             .single();
 
@@ -1025,25 +1050,22 @@ async function intentarAnularCredito(idCredito, capitalPrestado) {
         const ultimos4 = infoCliente.cedula.slice(-4);
         const codigoClienteBancario = `${inicialN}${inicialA}-${ultimos4}`;
 
-        // Buscamos qué número de crédito exacto estamos anulando
         const { data: todosCreditos } = await supabaseClient
             .from('creditos')
             .select('id')
             .eq('cliente_id', credito.cliente_id)
             .order('id', { ascending: true });
-        
+
         let numeroCredito = 1;
         if (todosCreditos) {
             const index = todosCreditos.findIndex(c => c.id === idCredito);
             if (index !== -1) numeroCredito = index + 1;
         }
-        
-        // 🔑 CIFRADO DE SEGURIDAD PARA LA ANULACIÓN
+
         const codigoCifrado = typeof cifrarNumeroCredito === 'function' ? cifrarNumeroCredito(numeroCredito).toUpperCase() : '?';
 
-        // 🛡️ SEPARACIÓN DE CÓDIGOS (INTERNO VS CLIENTE)
-    const codigoCreditoOficial = `${codigoClienteBancario} | CRE #${numeroCredito} [${codigoCifrado}]`; // Para tu auditoría
-    const codigoCreditoSMS = `${codigoClienteBancario} | CRE #${numeroCredito} [${codigoCifrado}]`; // 🎓 MOSTRAR NÚMERO Y LETRA
+        const codigoCreditoOficial = `${codigoClienteBancario} | CRE #${numeroCredito} [${codigoCifrado}]`;
+        const codigoCreditoSMS = `${codigoClienteBancario} | CRE #${numeroCredito} [${codigoCifrado}]`;
         const nombreCompleto = `${infoCliente.nombres.toUpperCase()} ${infoCliente.apellidos.toUpperCase()}`;
 
         // 3. LÓGICA DE CAJA
@@ -1055,12 +1077,12 @@ async function intentarAnularCredito(idCredito, capitalPrestado) {
             .select('saldo_actual')
             .eq('id', idCajaDestino)
             .single();
-        
+
         if (errorCaja) throw errorCaja;
 
         const nuevoSaldo = parseFloat(cajaData.saldo_actual) + parseFloat(capitalPrestado);
 
-        // 4. ACTUALIZAR CAJA Y AUDITORÍA UNIFICADA
+        // 4. ACTUALIZAR CAJA, AUDITORÍA Y ARCHIVAR CRÉDITO EN SUPABASE
         await supabaseClient.from('cajas_capital').update({ saldo_actual: nuevoSaldo }).eq('id', idCajaDestino);
         await supabaseClient.from('historial_capital').insert([{
             caja_id: idCajaDestino,
@@ -1068,63 +1090,75 @@ async function intentarAnularCredito(idCredito, capitalPrestado) {
             concepto: `🟢 REVERSIÓN: Anulación - ${codigoCreditoOficial} - ${nombreCompleto} (Devolución de capital)`
         }]);
 
-        // 5. DISPARAR SMS DE EVIDENCIA
-        if (infoCliente && infoCliente.whatsapp && typeof enviarSMSAutomatico === 'function') {
-            const modalidad = (credito.frecuencia_pago || "Fija").replace(/.*Cobro\s+/i, "").replace("📅", "").trim();
-            
-            // 🔥 FÓRMULA ALPHA SMS COMPACTA 🔥
-            const dias = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
-            const meses = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
-
-            const ahora = new Date();
-            const diaSemanaA = dias[ahora.getDay()];
-            const numDiaA = String(ahora.getDate()).padStart(2, '0');
-            const mesNombreA = meses[ahora.getMonth()];
-            const anioA = ahora.getFullYear();
-
-            let horasA = ahora.getHours();
-            let minutosA = String(ahora.getMinutes()).padStart(2, '0');
-            const ampmA = horasA >= 12 ? 'p.m.' : 'a.m.';
-            horasA = horasA % 12; horasA = horasA ? horasA : 12;
-            horasA = String(horasA).padStart(2, '0');
-
-            const fechaHoraSMS = `${diaSemanaA} ${numDiaA}/${mesNombreA}/${anioA} | ${horasA}:${minutosA} ${ampmA}`;
-
-            // 🎓 AQUÍ SE APLICA EL CÓDIGO OCULTO PARA EL CLIENTE
-            const msjAnulacion = `=== SISTEMA ALPHA ===\n${fechaHoraSMS}\n\n🆔 Ref: ${codigoCreditoSMS}\n👤 Cliente: ${nombreCompleto}\n\nHola, tu credito ha sido ANULADO con exito.\n\n💰 Monto devuelto: $${parseFloat(capitalPrestado).toFixed(2)}\n🔄 Modalidad: ${modalidad}\n\nEste es tu soporte oficial. ¡Gracias!\n🚫 POR FAVOR, NO RESPONDER A ESTE MENSAJE.`;
-            
-            console.log("Enviando SMS de anulación al cliente...");
-            // 1. Envío original al cliente
-            await enviarSMSAutomatico(infoCliente.whatsapp, msjAnulacion);
-            
-            // 🕒 2. PAUSA DE 2 SEGUNDOS: Evitamos colapso del chip
-            await new Promise(resolve => setTimeout(resolve, 2000));
-
-            // 🔥 3. COPIA DE AUDITORÍA PARA EL GERENTE
-            const numeroGerente = "0939836191";
-            if (infoCliente.whatsapp !== numeroGerente) {
-                console.log("Enviando SMS de anulación al gerente...");
-                await enviarSMSAutomatico(numeroGerente, `[ALERTA DE ANULACIÓN DE CRÉDITO]\n\n${msjAnulacion}`);
-            }
-        }
-
-        // =====================================================================
-        // 🌟 PASO 6 MODIFICADO: YA NO BORRAMOS, AHORA ARCHIVAMOS
-        // =====================================================================
-        
-
-        // =====================================================================
-        // 🌟 PASO 6 MODIFICADO: YA NO BORRAMOS, AHORA ARCHIVAMOS
-        // =====================================================================
         await supabaseClient
             .from('creditos')
             .update({ estado: 'inactivo' })
             .eq('id', idCredito);
 
-        alert(`✅ ${codigoCreditoOficial} enviado al Centro de Depuración de forma segura.`);
-        
+        // =====================================================================
+        // 📡 5. NOTIFICACIÓN UNIFICADA DE ANULACIÓN (WHATSAPP / SMS / AMBOS)
+        // =====================================================================
+        const montoStr = parseFloat(capitalPrestado).toFixed(2);
+        const canalElegido = typeof window.elegirCanalComunicacionAlpha === 'function'
+            ? await window.elegirCanalComunicacionAlpha({
+                titulo: 'Notificar Anulación de Crédito',
+                subtitulo: `👤 ${nombreCompleto} • Monto $${montoStr}`,
+                conImagen: false
+            })
+            : 'sms';
+
+        if (canalElegido !== 'ninguno') {
+            if (infoCliente && infoCliente.whatsapp) {
+                const modalidad = (credito.frecuencia_pago || "Fija").replace(/.*Cobro\s+/i, "").replace("📅", "").trim();
+
+                const dias = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
+                const meses = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+
+                const ahora = new Date();
+                const diaSemanaA = dias[ahora.getDay()];
+                const numDiaA = String(ahora.getDate()).padStart(2, '0');
+                const mesNombreA = meses[ahora.getMonth()];
+                const anioA = ahora.getFullYear();
+
+                let horasA = ahora.getHours();
+                const minutosA = String(ahora.getMinutes()).padStart(2, '0');
+                const ampmA = horasA >= 12 ? 'p.m.' : 'a.m.';
+                horasA = horasA % 12 || 12;
+
+                const fechaHoraTxt = `${diaSemanaA} ${numDiaA}/${mesNombreA}/${anioA} | ${String(horasA).padStart(2, '0')}:${minutosA} ${ampmA}`;
+
+                // 📲 Formato Compacto para SMS
+                const msjAnulacionSMS = `=== SISTEMA ALPHA ===\n${fechaHoraTxt}\n\n🆔 Ref: ${codigoCreditoSMS}\n👤 Cliente: ${nombreCompleto}\n\nHola, tu credito ha sido ANULADO con exito.\n\n💰 Monto devuelto: $${montoStr}\n🔄 Modalidad: ${modalidad}\n\nEste es tu soporte oficial. ¡Gracias!\n🚫 POR FAVOR, NO RESPONDER A ESTE MENSAJE.`;
+
+                // 💬 Formato Ejecutivo para WhatsApp
+                const msjAnulacionWA = `🏛️ *SISTEMA ALPHA — ANULACIÓN DE CRÉDITO*\n📅 _${fechaHoraTxt}_\n━━━━━━━━━━━━━━━━━━━━\n🆔 *Ref:* \`${codigoCreditoSMS}\`\n👤 *Cliente:* ${nombreCompleto}\n\n🚫 *COMPROBANTE OFICIAL DE ANULACIÓN*\nEstimado cliente, le confirmamos que su crédito ha sido *ANULADO* exitosamente en nuestro sistema:\n\n💸 *Monto Anulado:* ~$${montoStr}~\n🔄 *Modalidad:* ${modalidad}\n✅ *Estado Actual:* *ANULADO / SIN SALDO*\n━━━━━━━━━━━━━━━━━━━━\n🛡️ _Este mensaje es su respaldo oficial de anulación._\n🙏 ¡Gracias por su confianza!\n\n🚫 _Mensaje automático — Por favor no responder._`;
+
+                if (typeof window.enviarComunicacionAlpha === 'function') {
+                    await window.enviarComunicacionAlpha({
+                        canal: canalElegido,
+                        telefono: infoCliente.whatsapp,
+                        nombreCliente: nombreCompleto,
+                        mensajeSMS: msjAnulacionSMS,
+                        mensajeWA: msjAnulacionWA,
+                        copiaGerenteSMS: true,
+                        etiquetaCopiaGerente: '[ALERTA DE ANULACIÓN DE CRÉDITO]'
+                    });
+                } else if (typeof enviarSMSAutomatico === 'function') {
+                    await enviarSMSAutomatico(infoCliente.whatsapp, msjAnulacionSMS);
+                }
+            } else {
+                alert(`✅ ${codigoCreditoOficial} enviado al Centro de Depuración.\n\n⚠️ No se envió notificación porque este cliente no tiene teléfono registrado.`);
+            }
+        } else if (typeof window.mostrarToastAlpha === 'function') {
+            window.mostrarToastAlpha(`✅ ${codigoCreditoOficial} anulado y enviado a Depuración.`, 'ok');
+        } else {
+            alert(`✅ ${codigoCreditoOficial} enviado al Centro de Depuración de forma segura.`);
+        }
+
         // Recargar pantallas en vivo
         cargarHistorialCreditos();
+        if (typeof cargarDatosCapital === 'function') cargarDatosCapital();
+        if (typeof cargarSaldosEnSelectorCredito === 'function') cargarSaldosEnSelectorCredito();
         if (typeof cargarHistorialCapital === 'function') cargarHistorialCapital();
 
     } catch (error) {
@@ -1172,7 +1206,7 @@ async function enviarSMSAutomatico(numeroCliente, textoMensaje) {
 // MÓDULO DE SERVICIO EXTRA: REENVÍO INTELIGENTE (COBRO O GRATIS)
 // =========================================================================
 // =========================================================================
-// MÓDULO DE SERVICIO EXTRA: REENVÍO INTELIGENTE (COBRO O GRATIS)
+// MÓDULO DE SERVICIO EXTRA: REENVÍO INTELIGENTE (CENTRAL UNIFICADA ALPHA)
 // =========================================================================
 async function reenviarVoucher(idCredito) {
     try {
@@ -1192,127 +1226,134 @@ async function reenviarVoucher(idCredito) {
             .select('id')
             .eq('cliente_id', cliente.id)
             .order('id', { ascending: true });
-        
+
         let numeroCredito = 1;
         if (todosCreditos) {
             const index = todosCreditos.findIndex(c => c.id === idCredito);
             if (index !== -1) numeroCredito = index + 1;
         }
-        
+
         const codigoCifrado = typeof cifrarNumeroCredito === 'function' ? cifrarNumeroCredito(numeroCredito).toUpperCase() : '?';
 
-        const codigoCreditoOficial = `${codigoClienteBancario} | CRE #${numeroCredito} [${codigoCifrado}]`; 
-        const codigoCreditoSMS = `${codigoClienteBancario} | CRE #${codigoCifrado}`; 
-
+        const codigoCreditoOficial = `${codigoClienteBancario} | CRE #${numeroCredito} [${codigoCifrado}]`;
+        const codigoCreditoSMS = `${codigoClienteBancario} | CRE #${codigoCifrado}`;
         const nombreCompleto = `${cliente.nombres.toUpperCase()} ${cliente.apellidos.toUpperCase()}`;
 
-        let numeroGuardado = cliente.whatsapp || "";
-        let numeroEnvio = prompt(`📱 REENVÍO DE RESPALDO (${codigoCreditoOficial})\n\nTeléfono registrado:\nSi cambió de chip, pon el nuevo número aquí:`, numeroGuardado);
-        
-        if (!numeroEnvio || numeroEnvio.trim() === "") return; 
+        // 1. Confirmar o editar el número destino (por si cambió de chip)
+        const numeroGuardado = cliente.whatsapp || "";
+        const numeroEnvio = prompt(`📱 REENVÍO DE RESPALDO (${codigoCreditoOficial})\n\nTeléfono registrado:\nSi cambió de chip, pon el nuevo número aquí:`, numeroGuardado);
 
-        let cobrar = confirm(`💰 TIPO DE REENVÍO\n\n¿Deseas cobrar los $0.50 de penalidad?\n\n🟢 ACEPTAR = Cobrar $0.50 (Perdió el chip)\n🔴 CANCELAR = Envío GRATIS (Fallo de internet)`);
+        if (!numeroEnvio || numeroEnvio.trim() === "") return;
+        const numeroEnvioLimpio = numeroEnvio.trim();
 
-        let etiquetaMensaje = ""; 
+        // 🪟 2. ELEGIR CANAL ANTES DE COBRAR (Si cancela, no toca caja)
+        const canalElegido = typeof window.elegirCanalComunicacionAlpha === 'function'
+            ? await window.elegirCanalComunicacionAlpha({
+                titulo: `Reenviar Voucher — ${codigoCreditoSMS}`,
+                subtitulo: `👤 ${nombreCompleto} • Destino: ${numeroEnvioLimpio}`,
+                conImagen: false
+            })
+            : 'sms';
+
+        if (canalElegido === 'ninguno') return;
+
+        // 3. Decisión de cobro de $0.50 o cortesía
+        const cobrar = confirm(`💰 TIPO DE REENVÍO\n\n¿Deseas cobrar los $0.50 de penalidad?\n\n🟢 ACEPTAR = Cobrar $0.50 (Perdió el chip)\n🔴 CANCELAR = Envío GRATIS (Fallo de internet)`);
+
+        let etiquetaMensajeSMS = "";
 
         if (cobrar) {
             const { data: cajaData } = await supabaseClient.from('cajas_capital').select('saldo_actual').eq('id', 1).single();
             const nuevoSaldoCaja = parseFloat(cajaData.saldo_actual) + 0.50;
             await supabaseClient.from('cajas_capital').update({ saldo_actual: nuevoSaldoCaja }).eq('id', 1);
-            
+
             await supabaseClient.from('historial_capital').insert([{
                 caja_id: 1,
                 monto: 0.50,
                 concepto: `🟢 INGRESO: Penalidad por reenvío de voucher - ${codigoCreditoOficial} - ${nombreCompleto}`
             }]);
-            
+
             if (typeof cargarDatosCapital === 'function') cargarDatosCapital();
             if (typeof cargarHistorialCapital === 'function') cargarHistorialCapital();
 
-            etiquetaMensaje = "[COPIA DE RESPALDO] val 0.50ctv\n";
+            etiquetaMensajeSMS = "[COPIA DE RESPALDO] val 0.50ctv\n";
         }
 
         const modalidad = (credito.frecuencia_pago || "Fija").replace(/.*Cobro\s+/i, "").replace("📅", "").trim();
-        
-        // 🔥 FÓRMULA ALPHA SMS COMPACTA 🔥
+
         const dias = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
         const meses = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
 
         // 🕒 FECHA 1: CUÁNDO SE ESTÁ HACIENDO LA REIMPRESIÓN (HOY)
         const ahora = new Date();
-        const diaSemanaA = dias[ahora.getDay()];
-        const numDiaA = String(ahora.getDate()).padStart(2, '0');
-        const mesNombreA = meses[ahora.getMonth()];
-        const anioA = ahora.getFullYear();
-
         let horasA = ahora.getHours();
-        let minutosA = String(ahora.getMinutes()).padStart(2, '0');
+        const minutosA = String(ahora.getMinutes()).padStart(2, '0');
         const ampmA = horasA >= 12 ? 'p.m.' : 'a.m.';
-        horasA = horasA % 12; horasA = horasA ? horasA : 12;
-        horasA = String(horasA).padStart(2, '0');
+        horasA = horasA % 12 || 12;
 
-        const fechaHoraSMS = `${diaSemanaA} ${numDiaA}/${mesNombreA}/${anioA} | ${horasA}:${minutosA} ${ampmA}`;
+        const fechaHoraTxt = `${dias[ahora.getDay()]} ${String(ahora.getDate()).padStart(2, '0')}/${meses[ahora.getMonth()]}/${ahora.getFullYear()} | ${String(horasA).padStart(2, '0')}:${minutosA} ${ampmA}`;
 
-        // 📅 FECHA 2: CUÁNDO SE CREÓ REALMENTE EL CRÉDITO ORIGINALMENTE (¡AHORA CON HORA EXACTA!)
+        // 📅 FECHA 2: CUÁNDO SE CREÓ REALMENTE EL CRÉDITO ORIGINALMENTE (CON HORA EXACTA)
         let fechaEmisionTexto = "N/A";
         if (credito.fecha_emision) {
-            // Pasamos la fecha con todo y hora al motor
             let fechaObjEmi = new Date(credito.fecha_emision);
-            
-            // Truco de seguridad por si Supabase manda un formato extraño
+
             if (isNaN(fechaObjEmi.getTime()) && typeof credito.fecha_emision === 'string') {
                 fechaObjEmi = new Date(credito.fecha_emision.replace(/-/g, '/').replace('T', ' ').split('.')[0]);
             }
 
             if (!isNaN(fechaObjEmi.getTime())) {
-                const diaSemanaEmi = dias[fechaObjEmi.getDay()];
-                const numDiaEmi = String(fechaObjEmi.getDate()).padStart(2, '0');
-                const mesNombreEmi = meses[fechaObjEmi.getMonth()];
-                const anioEmi = fechaObjEmi.getFullYear();
-                
-                // Extraemos la hora exacta del momento en que usted le dio clic a "Aprobar"
                 let horasEmi = fechaObjEmi.getHours();
-                let minutosEmi = String(fechaObjEmi.getMinutes()).padStart(2, '0');
-                let segundosEmi = String(fechaObjEmi.getSeconds()).padStart(2, '0');
+                const minutosEmi = String(fechaObjEmi.getMinutes()).padStart(2, '0');
+                const segundosEmi = String(fechaObjEmi.getSeconds()).padStart(2, '0');
                 const ampmEmi = horasEmi >= 12 ? 'p.m.' : 'a.m.';
-                horasEmi = horasEmi % 12; horasEmi = horasEmi ? horasEmi : 12;
-                horasEmi = String(horasEmi).padStart(2, '0');
-                
-                // La línea completa con auditoría de tiempo
-                fechaEmisionTexto = `${diaSemanaEmi} ${numDiaEmi}/${mesNombreEmi}/${anioEmi} | ${horasEmi}:${minutosEmi}:${segundosEmi} ${ampmEmi}`;
+                horasEmi = horasEmi % 12 || 12;
+
+                fechaEmisionTexto = `${dias[fechaObjEmi.getDay()]} ${String(fechaObjEmi.getDate()).padStart(2, '0')}/${meses[fechaObjEmi.getMonth()]}/${fechaObjEmi.getFullYear()} | ${String(horasEmi).padStart(2, '0')}:${minutosEmi}:${segundosEmi} ${ampmEmi}`;
             }
         }
 
-        // 🚨 LÓGICA DE AUDITORÍA: CÁLCULO DE MORA Y DEUDA TOTAL (Solo se activa si el cliente tiene mora)
+        // 🚨 LÓGICA DE AUDITORÍA: CÁLCULO DE MORA Y DEUDA TOTAL (Si tiene mora)
         const moraExtra = parseFloat(credito.monto_mora) || 0;
-        let bloqueMora = "";
-        
+        let bloqueMoraSMS = "";
+        let bloqueMoraWA = "";
+
         if (moraExtra > 0) {
             const deudaTotal = parseFloat(credito.total_pagar) + moraExtra;
-            bloqueMora = `\n⚠️ Mora: $${moraExtra.toFixed(2)}\n👉 Deuda Total: $${deudaTotal.toFixed(2)}`;
+            bloqueMoraSMS = `\n⚠️ Mora: $${moraExtra.toFixed(2)}\n👉 Deuda Total: $${deudaTotal.toFixed(2)}`;
+            bloqueMoraWA = `\n⚠️ *Mora Acumulada:* *$${moraExtra.toFixed(2)}*\n👉 *Deuda Total:* *$${deudaTotal.toFixed(2)}*`;
         }
 
-        const msjReenvio = `=== SISTEMA ALPHA ===\n${etiquetaMensaje}${fechaHoraSMS}\n\n🆔 Ref: ${codigoCreditoSMS}\n👤 Cliente: ${nombreCompleto}\n📅 Emitido: ${fechaEmisionTexto}\n\nHola, aqui tienes el respaldo de tu credito.\n\n💰 Monto: $${parseFloat(credito.monto_capital).toFixed(2)}\n💵 Cuota: $${parseFloat(credito.valor_cuota).toFixed(2)}\n🔄 Modalidad: ${modalidad}\n📊 Total: $${parseFloat(credito.total_pagar).toFixed(2)}\n🔢 Nro Cuotas: ${credito.num_cuotas}${bloqueMora}\n\nConserva este msj. ¡Gracias!\n🚫 POR FAVOR, NO RESPONDER A ESTE MENSAJE.`; 
-     console.log("Reenviando voucher...");
-        
-        // 1. Envía el mensaje de copia al cliente (o al nuevo número)
-        await enviarSMSAutomatico(numeroEnvio.trim(), msjReenvio);
+        const capitalStr = parseFloat(credito.monto_capital || 0).toFixed(2);
+        const cuotaStr = parseFloat(credito.valor_cuota || 0).toFixed(2);
+        const totalStr = parseFloat(credito.total_pagar || 0).toFixed(2);
 
-        // 🕒 PAUSA DE 2 SEGUNDOS: Le da tiempo al chip para procesar y no bloquearse
-        await new Promise(resolve => setTimeout(resolve, 2000));
+        // 📲 Formato Compacto para SMS
+        const msjReenvioSMS = `=== SISTEMA ALPHA ===\n${etiquetaMensajeSMS}${fechaHoraTxt}\n\n🆔 Ref: ${codigoCreditoSMS}\n👤 Cliente: ${nombreCompleto}\n📅 Emitido: ${fechaEmisionTexto}\n\nHola, aqui tienes el respaldo de tu credito.\n\n💰 Monto: $${capitalStr}\n💵 Cuota: $${cuotaStr}\n🔄 Modalidad: ${modalidad}\n📊 Total: $${totalStr}\n🔢 Nro Cuotas: ${credito.num_cuotas}${bloqueMoraSMS}\n\nConserva este msj. ¡Gracias!\n🚫 POR FAVOR, NO RESPONDER A ESTE MENSAJE.`;
 
-        // 2. 🔥 ENVÍA AVISO DE AUDITORÍA AL GERENTE
-        const numeroGerente = "0939836191"; 
-        if (numeroEnvio.trim() !== numeroGerente) {
-            // Etiqueta secreta de auditoría exclusiva para tu teléfono
-            const estadoCobro = cobrar ? "COBRADO $0.50" : "GRATIS";
-            await enviarSMSAutomatico(numeroGerente, `[AVISO REENVÍO ${estadoCobro}]\n\n${msjReenvio}`);
-        }
+        // 💬 Formato Ejecutivo para WhatsApp
+        const notaCostoWA = cobrar
+            ? `💰 *Recargo por reenvío:* $0.50`
+            : `🎁 *Envío de cortesía:* Sin costo`;
 
-        if (cobrar) {
-            alert(`✅ Copia cobrada ($0.50) y enviada a: ${numeroEnvio}`);
-        } else {
-            alert(`✅ Mensaje enviado de cortesía (Gratis) a: ${numeroEnvio}`);
+        const msjReenvioWA = `🏛️ *SISTEMA ALPHA — COPIA DE CONTRATO*\n📅 _Reemitido: ${fechaHoraTxt}_\n━━━━━━━━━━━━━━━━━━━━\n🆔 *Ref:* \`${codigoCreditoSMS}\`\n👤 *Cliente:* ${nombreCompleto}\n🗓️ *Emitido:* ${fechaEmisionTexto}\n\n📄 *RESPALDO OFICIAL DE SU CRÉDITO*\nEstimado cliente, aquí tiene la copia oficial de las condiciones de su crédito:\n\n💰 *Capital:* *$${capitalStr}*\n💵 *Valor de Cuota:* *$${cuotaStr}*\n🔄 *Modalidad:* ${modalidad}\n📊 *Total Contrato:* *$${totalStr}*\n🔢 *N° de Cuotas:* ${credito.num_cuotas}${bloqueMoraWA}\n\n${notaCostoWA}\n━━━━━━━━━━━━━━━━━━━━\n📌 _Conserve este comprobante digital para su control._\n🙏 ¡Gracias por su confianza!\n\n🚫 _Mensaje automático — Por favor no responder._`;
+
+        // 🚀 Despacho unificado por la Central Alpha
+        const estadoCobro = cobrar ? "COBRADO $0.50" : "GRATIS";
+
+        if (typeof window.enviarComunicacionAlpha === 'function') {
+            await window.enviarComunicacionAlpha({
+                canal: canalElegido,
+                telefono: numeroEnvioLimpio,
+                nombreCliente: nombreCompleto,
+                mensajeSMS: msjReenvioSMS,
+                mensajeWA: msjReenvioWA,
+                copiaGerenteSMS: true,
+                etiquetaCopiaGerente: `[AVISO REENVÍO ${estadoCobro}]`
+            });
+        } else if (typeof enviarSMSAutomatico === 'function') {
+            await enviarSMSAutomatico(numeroEnvioLimpio, msjReenvioSMS);
+            alert(cobrar ? `✅ Copia cobrada ($0.50) y enviada a: ${numeroEnvioLimpio}` : `✅ Mensaje enviado de cortesía (Gratis) a: ${numeroEnvioLimpio}`);
         }
 
     } catch (error) {
