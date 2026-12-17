@@ -1,5 +1,5 @@
 // =========================================================================
-// 🗑️ CENTRO DE DEPURACIÓN Y RESTAURACIÓN (CLON MÓVIL)
+// 🗑️ CENTRO DE DEPURACIÓN Y RESTAURACIÓN (MÓVIL — CENTRAL ALPHA)
 // Archivo: modulos_movil/depuracion_movil.js
 // =========================================================================
 
@@ -121,7 +121,7 @@ window.cargarPapeleraMovil = async function(categoria) {
                 const cli = cre.clientes || {};
                 const nombreCliente = `${cli.nombres} ${cli.apellidos}`.toUpperCase();
                 const nomEsc = nombreCliente.replace(/'/g, "\\'");
-                const refFinal = `REF: ${(cli.nombres||'X').trim().charAt(0).toUpperCase()}${(cli.apellidos||'X').trim().charAt(0).toUpperCase()}-${(cli.cedula||'0000').trim().slice(-4)}`;
+                const refFinal = `REF: ${(cli.nombres || 'X').trim().charAt(0).toUpperCase()}${(cli.apellidos || 'X').trim().charAt(0).toUpperCase()}-${(cli.cedula || '0000').trim().slice(-4)}`;
                 const numCre = mapaNum[cre.id] || '?';
                 const creCif = typeof cifrarNumeroCreditoMovil === 'function' ? cifrarNumeroCreditoMovil(numCre).toUpperCase() : '?';
                 const etiquetaCRE = `CRE #${numCre} [${creCif}]`;
@@ -162,7 +162,7 @@ window.cargarPapeleraMovil = async function(categoria) {
                     </div>
 
                     <div style="display:flex; gap:8px;">
-                        <button onclick="reactivarCreditoDesdePapeleraMovil(${cre.id}, ${cre.monto_capital}, '${(cre.forma_entrega||'').replace(/'/g, "\\'")}', '${nomEsc}')" style="flex:1; padding:10px; background:#0284c7; color:white; border:none; border-radius:6px; font-weight:bold; font-size:12px;">♻️ Restaurar Crédito</button>
+                        <button onclick="reactivarCreditoDesdePapeleraMovil(${cre.id}, ${cre.monto_capital}, '${(cre.forma_entrega || '').replace(/'/g, "\\'")}', '${nomEsc}')" style="flex:1; padding:10px; background:#0284c7; color:white; border:none; border-radius:6px; font-weight:bold; font-size:12px;">♻️ Restaurar Crédito</button>
                         <button onclick="forzarEliminacionCreditoMovil(${cre.id})" style="padding:10px 14px; background:#ef4444; color:white; border:none; border-radius:6px;">💥</button>
                     </div>
                 </div>`;
@@ -197,10 +197,10 @@ window.cargarPapeleraMovil = async function(categoria) {
             contenedor.innerHTML = pagosBorrados.map(pago => {
                 const cli = dicCli[pago.id_credito] || {};
                 const nombreCliente = cli.nombres ? `${cli.nombres} ${cli.apellidos}`.toUpperCase() : 'CLIENTE DESCONOCIDO';
-                const refFinal = `REF: ${(cli.nombres||'X').trim().charAt(0).toUpperCase()}${(cli.apellidos||'X').trim().charAt(0).toUpperCase()}-${(cli.cedula||'0000').trim().slice(-4)}`;
+                const refFinal = `REF: ${(cli.nombres || 'X').trim().charAt(0).toUpperCase()}${(cli.apellidos || 'X').trim().charAt(0).toUpperCase()}-${(cli.cedula || '0000').trim().slice(-4)}`;
                 const metodo = pago.forma_pago ? pago.forma_pago.toUpperCase() : 'EFECTIVO';
                 const creCif = pago.codigo_cre || 'CRE #?';
-                const textoBusqueda = `${nombreCliente} ${cli.cedula||''} ${refFinal} ${pago.id_credito} ${creCif} ${metodo}`.toLowerCase();
+                const textoBusqueda = `${nombreCliente} ${cli.cedula || ''} ${refFinal} ${pago.id_credito} ${creCif} ${metodo}`.toLowerCase();
 
                 return `
                 <div class="item-papelera-global-movil" data-busqueda="${textoBusqueda}" style="background:#fff; border:1px solid #cbd5e1; border-left:5px solid #f59e0b; border-radius:10px; padding:14px; margin-bottom:12px;">
@@ -262,7 +262,7 @@ window.cargarPapeleraMovil = async function(categoria) {
                 const cli = cre.clientes || {};
                 const nombreCliente = `${cli.nombres} ${cli.apellidos}`.toUpperCase();
                 const nomEsc = nombreCliente.replace(/'/g, "\\'");
-                const refFinal = `REF: ${(cli.nombres||'X').trim().charAt(0).toUpperCase()}${(cli.apellidos||'X').trim().charAt(0).toUpperCase()}-${(cli.cedula||'0000').trim().slice(-4)}`;
+                const refFinal = `REF: ${(cli.nombres || 'X').trim().charAt(0).toUpperCase()}${(cli.apellidos || 'X').trim().charAt(0).toUpperCase()}-${(cli.cedula || '0000').trim().slice(-4)}`;
                 const numCre = mapaNum[cre.id] || '?';
                 const creCif = typeof cifrarNumeroCreditoMovil === 'function' ? cifrarNumeroCreditoMovil(numCre).toUpperCase() : '?';
                 const etiquetaCRE = `CRE #${numCre} [${creCif}]`;
@@ -288,7 +288,7 @@ window.cargarPapeleraMovil = async function(categoria) {
                         <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px;">
                             <div>Capital: <b>$${capital.toFixed(2)}</b></div>
                             <div style="color:#166534; font-weight:900;">💰 Total: $${total.toFixed(2)}</div>
-                            ${mora > 0 ? `<div style="grid-column:span 2; color:#ef4444; font-size:11px; font-weight:bold;">+ Mora $${mora.toFixed(2)} 👉 Cancelado: $${(total+mora).toFixed(2)}</div>` : ''}
+                            ${mora > 0 ? `<div style="grid-column:span 2; color:#ef4444; font-size:11px; font-weight:bold;">+ Mora $${mora.toFixed(2)} 👉 Cancelado: $${(total + mora).toFixed(2)}</div>` : ''}
                         </div>
                     </div>
 
@@ -303,8 +303,7 @@ window.cargarPapeleraMovil = async function(categoria) {
         } catch (e) { contenedor.innerHTML = `<p style="color:#ef4444; text-align:center;">❌ Error: ${e.message}</p>`; }
     }
 
-
-// =====================================================================
+    // =====================================================================
     // SECCIÓN E: PERSONAL INACTIVO (COBRADORES Y SUPERVISORES)
     // =====================================================================
     else if (categoria === 'personal') {
@@ -316,6 +315,7 @@ window.cargarPapeleraMovil = async function(categoria) {
             </div>`;
     }
 };
+
 // BUSCADOR GLOBAL
 window.filtrarPapeleraGlobalMovil = function() {
     const txt = (document.getElementById('input-buscador-global-papelera-movil')?.value || '').toLowerCase();
@@ -330,7 +330,11 @@ window.reactivarClienteDesdePapeleraMovil = async function(id, nombre) {
     try {
         const { error } = await window.supabaseClient.from('clientes').update({ estado: 'activo' }).eq('id', id);
         if (error) throw error;
-        alert(`✅ Cliente ${nombre} restaurado.`);
+        if (typeof window.mostrarToastAlpha === 'function') {
+            window.mostrarToastAlpha(`✅ Cliente ${nombre} restaurado.`, 'ok');
+        } else {
+            alert(`✅ Cliente ${nombre} restaurado.`);
+        }
         window.cargarPapeleraMovil('clientes');
     } catch (e) { alert("❌ Error: " + e.message); }
 };
@@ -346,13 +350,15 @@ window.forzarEliminacionClienteMovil = async function(id, nombre) {
     } catch (e) { alert("❌ Error: " + e.message); }
 };
 
-// ACCIONES DE CRÉDITOS
+// ACCIONES DE CRÉDITOS (CONECTADO A CENTRAL UNIFICADA ALPHA)
 window.reactivarCreditoDesdePapeleraMovil = async function(idCredito, capital, formaEntrega, nombreCliente) {
     if (!confirm(`♻️ ¿RE-ACTIVAR el crédito #${idCredito} de [${nombreCliente}]?\nSe descontarán $${capital} de la caja.`)) return;
+
     try {
         const supa = window.supabaseClient;
         const { data: credito, error: errCred } = await supa.from('creditos').select('*').eq('id', idCredito).single();
         if (errCred) throw errCred;
+
         const { data: cliente, error: errCli } = await supa.from('clientes').select('nombres, apellidos, cedula, whatsapp').eq('id', credito.cliente_id).single();
         if (errCli) throw errCli;
 
@@ -365,27 +371,87 @@ window.reactivarCreditoDesdePapeleraMovil = async function(idCredito, capital, f
         const nomLimpio = `${cliente.nombres.toUpperCase()} ${cliente.apellidos.toUpperCase()}`;
 
         const idCaja = (formaEntrega || '').toLowerCase().includes('banco') ? 2 : 1;
-        const { data: caja } = await supa.from('cajas_capital').select('saldo_actual').eq('id', idCaja).single();
+        const { data: caja, error: errCaja } = await supa.from('cajas_capital').select('saldo_actual').eq('id', idCaja).single();
+        if (errCaja) throw errCaja;
+
         if (parseFloat(caja.saldo_actual) < parseFloat(capital)) {
             alert(`❌ Fondos insuficientes en caja. Disponible: $${caja.saldo_actual}`);
             return;
         }
 
         await supa.from('cajas_capital').update({ saldo_actual: parseFloat(caja.saldo_actual) - parseFloat(capital) }).eq('id', idCaja);
-        await supa.from('historial_capital').insert([{ caja_id: idCaja, monto: -parseFloat(capital), concepto: `🔴 RESTAURACIÓN: Re-activación - ${codigoOficial} - ${nomLimpio}` }]);
+        await supa.from('historial_capital').insert([{
+            caja_id: idCaja,
+            monto: -parseFloat(capital),
+            concepto: `🔴 RESTAURACIÓN: Re-activación - ${codigoOficial} - ${nomLimpio} (Re-desembolso)`
+        }]);
         await supa.from('creditos').update({ estado: 'activo' }).eq('id', idCredito);
 
-        if (cliente.whatsapp) {
-            const modalidad = (credito.frecuencia_pago || "Fija").replace(/.*Cobro\s+/i, "").replace("📅", "").trim();
-            const msj = `=== SISTEMA ALPHA ===\n\n🆔 Ref: ${codigoSMS}\n👤 Cliente: ${nomLimpio}\n\nHola, te informamos que tu crédito ha sido RESTAURADO y está ACTIVO.\n💰 Monto: $${parseFloat(credito.monto_capital).toFixed(2)}\n💵 Cuota: $${parseFloat(credito.valor_cuota).toFixed(2)}\n🔄 Modalidad: ${modalidad}\n📊 Total: $${parseFloat(credito.total_pagar).toFixed(2)}\n🔢 Cuotas: ${credito.num_cuotas}\n\n🚫 NO RESPONDER A ESTE MENSAJE.`;
-            await enviarSMSDepuracionMovil(cliente.whatsapp, msj);
-            await new Promise(r => setTimeout(r, 2000));
-            if (cliente.whatsapp.trim() !== "0939836191") await enviarSMSDepuracionMovil("0939836191", `[ALERTA RESTAURACIÓN CRÉDITO]\n\n${msj}`);
+        // 📡 NOTIFICACIÓN UNIFICADA DE REACTIVACIÓN (WHATSAPP / SMS / AMBOS)
+        const capitalStr = parseFloat(credito.monto_capital || capital || 0).toFixed(2);
+        const cuotaStr = parseFloat(credito.valor_cuota || 0).toFixed(2);
+        const totalStr = parseFloat(credito.total_pagar || 0).toFixed(2);
+
+        const canalElegido = typeof window.elegirCanalComunicacionAlpha === 'function'
+            ? await window.elegirCanalComunicacionAlpha({
+                titulo: `Crédito Restaurado — ${codigoSMS}`,
+                subtitulo: `👤 ${nomLimpio} • Capital $${capitalStr}`,
+                conImagen: false
+            })
+            : 'sms';
+
+        if (canalElegido !== 'ninguno') {
+            if (cliente.whatsapp) {
+                const modalidadNombre = (credito.frecuencia_pago || "Fija").replace(/.*Cobro\s+/i, "").replace(/📅/g, "").trim();
+
+                const dias = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
+                const meses = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+
+                const ahora = new Date();
+                let horasA = ahora.getHours();
+                const minutosA = String(ahora.getMinutes()).padStart(2, '0');
+                const ampmA = horasA >= 12 ? 'p.m.' : 'a.m.';
+                horasA = horasA % 12 || 12;
+
+                const fechaHoraTxt = `${dias[ahora.getDay()]} ${String(ahora.getDate()).padStart(2, '0')}/${meses[ahora.getMonth()]}/${ahora.getFullYear()} | ${String(horasA).padStart(2, '0')}:${minutosA} ${ampmA}`;
+
+                // 📲 Formato Compacto para SMS
+                const msjReactivacionSMS = `=== SISTEMA ALPHA ===\n${fechaHoraTxt}\n\n🆔 Ref: ${codigoSMS}\n👤 Cliente: ${nomLimpio}\n\nHola, te informamos que tu credito ha sido RESTAURADO exitosamente y se encuentra ACTIVO en nuestro sistema.\n\n💰 Monto: $${capitalStr}\n💵 Cuota: $${cuotaStr}\n🔄 Modalidad: ${modalidadNombre}\n📊 Total: $${totalStr}\n🔢 Cuotas: ${credito.num_cuotas}\n\nEste es tu soporte oficial. ¡Gracias!\n🚫 POR FAVOR, NO RESPONDER A ESTE MENSAJE.`;
+
+                // 💬 Formato Ejecutivo para WhatsApp
+                const msjReactivacionWA = `🏛️ *SISTEMA ALPHA — CRÉDITO RESTAURADO*\n📅 _${fechaHoraTxt}_\n━━━━━━━━━━━━━━━━━━━━\n🆔 *Ref:* \`${codigoSMS}\`\n👤 *Cliente:* ${nomLimpio}\n\n♻️ *REACTIVACIÓN OFICIAL DE CONTRATO*\nEstimado cliente, le informamos que su crédito ha sido *RESTAURADO* exitosamente y vuelve a encontrarse *ACTIVO* bajo sus condiciones oficiales:\n\n💰 *Capital:* *$${capitalStr}*\n💵 *Valor de Cuota:* *$${cuotaStr}*\n🔄 *Modalidad:* ${modalidadNombre}\n📊 *Total Contrato:* *$${totalStr}*\n🔢 *N° de Cuotas:* ${credito.num_cuotas}\n━━━━━━━━━━━━━━━━━━━━\n📌 _Este es su respaldo oficial de reactivación._\n🙏 ¡Gracias por su confianza!\n\n🚫 _Mensaje automático — Por favor no responder._`;
+
+                if (typeof window.enviarComunicacionAlpha === 'function') {
+                    await window.enviarComunicacionAlpha({
+                        canal: canalElegido,
+                        telefono: cliente.whatsapp,
+                        nombreCliente: nomLimpio,
+                        mensajeSMS: msjReactivacionSMS,
+                        mensajeWA: msjReactivacionWA,
+                        copiaGerenteSMS: true,
+                        etiquetaCopiaGerente: '[ALERTA DE RESTAURACIÓN DE CRÉDITO]'
+                    });
+                } else {
+                    await enviarSMSDepuracionMovil(cliente.whatsapp, msjReactivacionSMS);
+                    await new Promise(r => setTimeout(r, 2000));
+                    if (cliente.whatsapp.trim() !== "0939836191") {
+                        await enviarSMSDepuracionMovil("0939836191", `[ALERTA DE RESTAURACIÓN DE CRÉDITO]\n\n${msjReactivacionSMS}`);
+                    }
+                }
+            } else {
+                alert(`✅ Crédito ${codigoOficial} reactivado.\n\n⚠️ No se envió notificación porque este cliente no tiene teléfono registrado.`);
+            }
+        } else if (typeof window.mostrarToastAlpha === 'function') {
+            window.mostrarToastAlpha(`✅ Crédito ${codigoOficial} reactivado en cartera activa.`, 'ok');
+        } else {
+            alert("✅ Crédito reactivado exitosamente.");
         }
 
-        alert("✅ Crédito reactivado exitosamente.");
         window.cargarPapeleraMovil('creditos');
-    } catch (e) { alert("❌ Error al restaurar: " + e.message); }
+        if (typeof window.cargarSaldosEnSelectorCreditoMovil === 'function') window.cargarSaldosEnSelectorCreditoMovil();
+    } catch (e) {
+        alert("❌ Error al restaurar: " + e.message);
+    }
 };
 
 window.forzarEliminacionCreditoMovil = async function(idCredito) {
@@ -409,7 +475,7 @@ window.verHistorialPagosFinalizadoMovil = async function(idCredito, nombreClient
         const filas = pagos.map(p => {
             const f = new Date(p.fecha_pago).toLocaleDateString('es-ES', { day: '2-digit', month: 'short', year: 'numeric' });
             return `<div style="display:flex; justify-content:space-between; padding:8px 0; border-bottom:1px solid #e2e8f0; font-size:12px;">
-                <div><b>#${p.numero_pago}</b> • ${f} <span style="background:#e2e8f0; padding:1px 5px; border-radius:4px; font-size:10px;">${(p.forma_pago||'EFECTIVO').toUpperCase()}</span></div>
+                <div><b>#${p.numero_pago}</b> • ${f} <span style="background:#e2e8f0; padding:1px 5px; border-radius:4px; font-size:10px;">${(p.forma_pago || 'EFECTIVO').toUpperCase()}</span></div>
                 <b style="color:#166534;">$${parseFloat(p.abono_total).toFixed(2)}</b>
             </div>`;
         }).join('');

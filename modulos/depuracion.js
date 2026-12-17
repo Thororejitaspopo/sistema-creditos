@@ -598,19 +598,19 @@ async function forzarEliminacionCliente(id, nombre) {
  * RE-ACTIVACIÓN FINANCIERA: Devuelve el crédito a la vida, resta el capital, actualiza auditoría y envía SMS de restauración.
  */
 /**
- * RE-ACTIVACIÓN FINANCIERA: Devuelve el crédito a la vida, resta el capital, actualiza auditoría y envía SMS de restauración.
+- RE-ACTIVACIÓN FINANCIERA: Devuelve el crédito a la vida, resta el capital, actualiza auditoría y notifica por Central Alpha.
  */
 async function reactivarCreditoDesdePapelera(idCredito, capital, formaEntrega, nombreCliente) {
-    if (!confirm(`♻️ ¿Deseas RE-ACTIVAR el crédito #${idCredito} de [${nombreCliente}]?\n\nAl hacerlo, se volverá a descontar los $${capital} de la caja fuerte correspondiente y se notificará al cliente.`)) return;
+    if (!confirm(`♻️ ¿Deseas RE-ACTIVAR el crédito #${idCredito} de [${nombreCliente}]?\n\nAl hacerlo, se volverá a descontar los $${capital} de la caja fuerte correspondiente.`)) return;
 
     try {
-        // --- 1. TRAER DATOS COMPLETOS DEL CRÉDITO Y CLIENTE PARA EL SMS ---
+        // --- 1. TRAER DATOS COMPLETOS DEL CRÉDITO Y CLIENTE ---
         const { data: credito, error: errCred } = await supabaseClient
             .from('creditos')
             .select('*')
             .eq('id', idCredito)
             .single();
-        
+
         if (errCred) throw errCred;
 
         const { data: cliente, error: errCli } = await supabaseClient
@@ -618,7 +618,7 @@ async function reactivarCreditoDesdePapelera(idCredito, capital, formaEntrega, n
             .select('nombres, apellidos, cedula, whatsapp')
             .eq('id', credito.cliente_id)
             .single();
-        
+
         if (errCli) throw errCli;
 
         // --- 2. MAGIA CRIPTOGRÁFICA Y CÓDIGO BANCARIO ---
@@ -627,13 +627,12 @@ async function reactivarCreditoDesdePapelera(idCredito, capital, formaEntrega, n
         const ultimos4 = cliente.cedula.slice(-4);
         const codigoClienteBancario = `${inicialN}${inicialA}-${ultimos4}`;
 
-        // Buscar qué número de crédito es en la historia exacta del cliente
         const { data: todosCreditos } = await supabaseClient
             .from('creditos')
             .select('id')
             .eq('cliente_id', credito.cliente_id)
             .order('id', { ascending: true });
-        
+
         let numeroCredito = 1;
         if (todosCreditos) {
             const index = todosCreditos.findIndex(c => c.id === idCredito);
@@ -642,9 +641,8 @@ async function reactivarCreditoDesdePapelera(idCredito, capital, formaEntrega, n
 
         const codigoCifrado = typeof cifrarNumeroCredito === 'function' ? cifrarNumeroCredito(numeroCredito).toUpperCase() : '?';
 
-        // SEPARACIÓN DE CÓDIGOS (INTERNO VS CLIENTE)
-        const codigoCreditoOficial = `${codigoClienteBancario} | CRE #${numeroCredito} [${codigoCifrado}]`; // Auditoría interna
-        const codigoCreditoSMS = `${codigoClienteBancario} | CRE #${codigoCifrado}`; // SMS para el cliente
+        const codigoCreditoOficial = `${codigoClienteBancario} | CRE #${numeroCredito} [${codigoCifrado}]`;
+        const codigoCreditoSMS = `${codigoClienteBancario} | CRE #${codigoCifrado}`;
         const nombreLimpio = `${cliente.nombres.toUpperCase()} ${cliente.apellidos.toUpperCase()}`;
 
         // --- 3. LÓGICA DE LA CAJA FUERTE ---
@@ -670,59 +668,80 @@ async function reactivarCreditoDesdePapelera(idCredito, capital, formaEntrega, n
         // --- 4. REGISTRAR AUDITORÍA UNIFICADA ---
         await supabaseClient.from('historial_capital').insert([{
             caja_id: idCaja,
-            monto: -parseFloat(capital), // Sale dinero de la caja
+            monto: -parseFloat(capital),
             concepto: `🔴 RESTAURACIÓN: Re-activación - ${codigoCreditoOficial} - ${nombreLimpio} (Re-desembolso)`
         }]);
 
         // --- 5. ACTIVAR EL CRÉDITO EN LA NUBE ---
         await supabaseClient.from('creditos').update({ estado: 'activo' }).eq('id', idCredito);
 
-        // --- 6. 🟢 DISPARAR SMS DE REACTIVACIÓN (TONO POSITIVO Y CIFRADO) ---
-        if (cliente.whatsapp && typeof enviarSMSAutomatico === 'function') {
-            const modalidadNombre = (credito.frecuencia_pago || "Fija").replace(/.*Cobro\s+/i, "").replace("📅", "").trim();
-            
-            // 🔥 FÓRMULA ALPHA SMS COMPACTA 🔥
-            const dias = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
-            const meses = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+        // --- 6. 📡 NOTIFICACIÓN UNIFICADA DE REACTIVACIÓN (WHATSAPP / SMS / AMBOS) ---
+        const capitalStr = parseFloat(credito.monto_capital || capital || 0).toFixed(2);
+        const cuotaStr = parseFloat(credito.valor_cuota || 0).toFixed(2);
+        const totalStr = parseFloat(credito.total_pagar || 0).toFixed(2);
 
-            const ahora = new Date();
-            const diaSemanaA = dias[ahora.getDay()];
-            const numDiaA = String(ahora.getDate()).padStart(2, '0');
-            const mesNombreA = meses[ahora.getMonth()];
-            const anioA = ahora.getFullYear();
+        const canalElegido = typeof window.elegirCanalComunicacionAlpha === 'function'
+            ? await window.elegirCanalComunicacionAlpha({
+                titulo: `Crédito Restaurado — ${codigoCreditoSMS}`,
+                subtitulo: `👤 ${nombreLimpio} • Capital $${capitalStr}`,
+                conImagen: false
+            })
+            : 'sms';
 
-            let horasA = ahora.getHours();
-            let minutosA = String(ahora.getMinutes()).padStart(2, '0');
-            const ampmA = horasA >= 12 ? 'p.m.' : 'a.m.'; // Sin espacios
-            horasA = horasA % 12; horasA = horasA ? horasA : 12;
-            horasA = String(horasA).padStart(2, '0');
+        if (canalElegido !== 'ninguno') {
+            if (cliente.whatsapp) {
+                const modalidadNombre = (credito.frecuencia_pago || "Fija").replace(/.*Cobro\s+/i, "").replace(/📅/g, "").trim();
 
-            const fechaHoraSMS = `${diaSemanaA} ${numDiaA}/${mesNombreA}/${anioA} | ${horasA}:${minutosA} ${ampmA}`;
+                const dias = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
+                const meses = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
 
-            // MENSAJE DE IMPACTO POSITIVO: Se centra en la restauración exitosa
-            const msjReactivacion = `=== SISTEMA ALPHA ===\n${fechaHoraSMS}\n\n🆔 Ref: ${codigoCreditoSMS}\n👤 Cliente: ${nombreLimpio}\n\nHola, te informamos que tu credito ha sido RESTAURADO exitosamente y se encuentra ACTIVO en nuestro sistema.\n\n💰 Monto: $${parseFloat(credito.monto_capital).toFixed(2)}\n💵 Cuota: $${parseFloat(credito.valor_cuota).toFixed(2)}\n🔄 Modalidad: ${modalidadNombre}\n📊 Total: $${parseFloat(credito.total_pagar).toFixed(2)}\n🔢 Cuotas: ${credito.num_cuotas}\n\nEste es tu soporte oficial. ¡Gracias!\n🚫 POR FAVOR, NO RESPONDER A ESTE MENSAJE.`;
-            
-            console.log("Enviando SMS de restauración al cliente...");
-            // 1. Envío original al cliente
-            await enviarSMSAutomatico(cliente.whatsapp, msjReactivacion);
-            
-            // 🕒 2. PAUSA DE 2 SEGUNDOS: Evitamos colapso del chip
-            await new Promise(resolve => setTimeout(resolve, 2000));
+                const ahora = new Date();
+                let horasA = ahora.getHours();
+                const minutosA = String(ahora.getMinutes()).padStart(2, '0');
+                const ampmA = horasA >= 12 ? 'p.m.' : 'a.m.';
+                horasA = horasA % 12 || 12;
 
-            // 🔥 3. COPIA DE AUDITORÍA PARA EL GERENTE
-            const numeroGerente = "0939836191";
-            if (cliente.whatsapp !== numeroGerente) {
-                console.log("Enviando SMS de restauración al gerente...");
-                await enviarSMSAutomatico(numeroGerente, `[ALERTA DE RESTAURACIÓN DE CRÉDITO]\n\n${msjReactivacion}`);
+                const fechaHoraTxt = `${dias[ahora.getDay()]} ${String(ahora.getDate()).padStart(2, '0')}/${meses[ahora.getMonth()]}/${ahora.getFullYear()} | ${String(horasA).padStart(2, '0')}:${minutosA} ${ampmA}`;
+
+                // 📲 Formato Compacto para SMS
+                const msjReactivacionSMS = `=== SISTEMA ALPHA ===\n${fechaHoraTxt}\n\n🆔 Ref: ${codigoCreditoSMS}\n👤 Cliente: ${nombreLimpio}\n\nHola, te informamos que tu credito ha sido RESTAURADO exitosamente y se encuentra ACTIVO en nuestro sistema.\n\n💰 Monto: $${capitalStr}\n💵 Cuota: $${cuotaStr}\n🔄 Modalidad: ${modalidadNombre}\n📊 Total: $${totalStr}\n🔢 Cuotas: ${credito.num_cuotas}\n\nEste es tu soporte oficial. ¡Gracias!\n🚫 POR FAVOR, NO RESPONDER A ESTE MENSAJE.`;
+
+                // 💬 Formato Ejecutivo para WhatsApp
+                const msjReactivacionWA = `🏛️ *SISTEMA ALPHA — CRÉDITO RESTAURADO*\n📅 _${fechaHoraTxt}_\n━━━━━━━━━━━━━━━━━━━━\n🆔 *Ref:* \`${codigoCreditoSMS}\`\n👤 *Cliente:* ${nombreLimpio}\n\n♻️ *REACTIVACIÓN OFICIAL DE CONTRATO*\nEstimado cliente, le informamos que su crédito ha sido *RESTAURADO* exitosamente y vuelve a encontrarse *ACTIVO* bajo sus condiciones oficiales:\n\n💰 *Capital:* *$${capitalStr}*\n💵 *Valor de Cuota:* *$${cuotaStr}*\n🔄 *Modalidad:* ${modalidadNombre}\n📊 *Total Contrato:* *$${totalStr}*\n🔢 *N° de Cuotas:* ${credito.num_cuotas}\n━━━━━━━━━━━━━━━━━━━━\n📌 _Este es su respaldo oficial de reactivación._\n🙏 ¡Gracias por su confianza!\n\n🚫 _Mensaje automático — Por favor no responder._`;
+
+                if (typeof window.enviarComunicacionAlpha === 'function') {
+                    await window.enviarComunicacionAlpha({
+                        canal: canalElegido,
+                        telefono: cliente.whatsapp,
+                        nombreCliente: nombreLimpio,
+                        mensajeSMS: msjReactivacionSMS,
+                        mensajeWA: msjReactivacionWA,
+                        copiaGerenteSMS: true,
+                        etiquetaCopiaGerente: '[ALERTA DE RESTAURACIÓN DE CRÉDITO]'
+                    });
+                } else if (typeof enviarSMSAutomatico === 'function') {
+                    await enviarSMSAutomatico(cliente.whatsapp, msjReactivacionSMS);
+                    await new Promise(resolve => setTimeout(resolve, 2000));
+                    const numeroGerente = "0939836191";
+                    if (cliente.whatsapp !== numeroGerente) {
+                        await enviarSMSAutomatico(numeroGerente, `[ALERTA DE RESTAURACIÓN DE CRÉDITO]\n\n${msjReactivacionSMS}`);
+                    }
+                }
+            } else {
+                alert(`✅ Crédito ${codigoCreditoOficial} reactivado.\n\n⚠️ No se envió notificación porque este cliente no tiene teléfono registrado.`);
             }
+        } else if (typeof window.mostrarToastAlpha === 'function') {
+            window.mostrarToastAlpha(`✅ Crédito ${codigoCreditoOficial} reactivado en cartera activa.`, 'ok');
+        } else {
+            alert("✅ Crédito reactivado exitosamente. Volvió a la cartera activa.");
         }
 
-        alert("✅ Crédito reactivado exitosamente. Volvió a la cartera activa y se notificó al cliente.");
         // --- 7. ACTUALIZACIÓN EN VIVO DE LAS PANTALLAS ---
         if (typeof cargarPapelera === 'function') cargarPapelera('creditos');
         if (typeof cargarHistorialCreditos === 'function') cargarHistorialCreditos();
         if (typeof cargarDatosCapital === 'function') cargarDatosCapital();
         if (typeof cargarHistorialCapital === 'function') cargarHistorialCapital();
+        if (typeof cargarSaldosEnSelectorCredito === 'function') cargarSaldosEnSelectorCredito();
 
     } catch (error) {
         console.error("Error al restaurar crédito:", error);
