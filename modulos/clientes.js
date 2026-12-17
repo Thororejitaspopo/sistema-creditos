@@ -12,8 +12,8 @@ async function registrarCliente() {
     const inputCorreo = document.getElementById('cli-correo');
     const inputSector = document.getElementById('cli-sector');
     const inputRuta = document.getElementById('cli-ruta');
-    
-    // 🔥 CAPTURA DEL NUEVO CAMPO DE INMUNIDAD
+
+    // 🔥 CAPTURA DEL CAMPO DE INMUNIDAD
     const selectPerfilMora = document.getElementById('cli-perfil-mora');
 
     // -------------------------------------------------------------------------
@@ -24,19 +24,17 @@ async function registrarCliente() {
     inputCedula.classList.remove('campo-error');
     inputWhatsapp.classList.remove('campo-error');
     inputCorreo.classList.remove('campo-error');
-    if(inputSector) inputSector.classList.remove('campo-error');
-    if(inputRuta) inputRuta.classList.remove('campo-error');
+    if (inputSector) inputSector.classList.remove('campo-error');
+    if (inputRuta) inputRuta.classList.remove('campo-error');
 
-    // Extraemos los valores limpios
     const nombres = inputNombres.value.trim();
     const apellidos = inputApellidos.value.trim();
     const cedula = inputCedula.value.trim();
     const whatsapp = inputWhatsapp.value.trim();
     const correo = inputCorreo.value.trim();
-    
-    // 🔥 VALOR DE INMUNIDAD
+
     const perfil_cobro = selectPerfilMora ? selectPerfilMora.value : 'Normal';
-    
+
     const garanteSeleccionado = document.getElementById('cli-garante').value;
     const garante_id = garanteSeleccionado ? parseInt(garanteSeleccionado) : null;
 
@@ -94,21 +92,20 @@ async function registrarCliente() {
     }
 
     if (whatsapp.length !== 10) {
-        inputWhatsapp.classList.add('campo-error'); 
+        inputWhatsapp.classList.add('campo-error');
         alert(`⚠️ Operación Cancelada: El número de WhatsApp es inválido.\n\nDebe tener exactamente 10 dígitos obligatorios.`);
-        return; 
+        return;
     }
 
- // 🔥 CONFIGURACIÓN DEL NÚMERO MAESTRO (Tu número de gerente)
-    const numeroGerente = "0939836191"; // <-- ¡CAMBIA ESTO POR TU NÚMERO REAL!
+    const numeroGerente = "0939836191";
 
-    // Validamos que el número no exista, EXCEPTO si es el número del gerente
     const whatsappExiste = listaClientesGlobal.some(c => c.whatsapp === whatsapp && c.id !== idEditando && c.whatsapp !== numeroGerente);
     if (whatsappExiste) {
         inputWhatsapp.classList.add('campo-error');
         alert("⛔ Error: Este número de WhatsApp ya está asignado a otro cliente.");
         return;
     }
+
     const correoExiste = listaClientesGlobal.some(c => c.correo && c.correo.toLowerCase() === correo.toLowerCase() && c.id !== idEditando);
     if (correo && correoExiste) {
         inputCorreo.classList.add('campo-error');
@@ -120,8 +117,7 @@ async function registrarCliente() {
     // 6. GENERACIÓN DE FECHAS, ARCHIVOS Y CÓDIGO BANCARIO
     // -------------------------------------------------------------------------
     const ahora = new Date();
-    
-    // Fecha para guardar en la base de datos
+
     const dias = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
     const meses = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
     const nombreDia = dias[ahora.getDay()];
@@ -134,24 +130,19 @@ async function registrarCliente() {
     horas = horas % 12 || 12;
     const fechaRegistro = `${nombreDia} ${diaNum}/${mesNombre}/${anio} hora ${horas}:${minutos} ${ampm}`;
 
-    // ==========================================
-    // Fecha elegante para enviar en el SMS
-    // ==========================================
     const diaCapitalizado = nombreDia.charAt(0).toUpperCase() + nombreDia.slice(1);
-    const anioCorto = String(anio).slice(-2); // Convierte 2026 a 26
+    const anioCorto = String(anio).slice(-2);
     const horaFormateadaSMS = ahora.toLocaleTimeString('es-EC', { hour: '2-digit', minute: '2-digit' });
-    
-    // Armamos el formato exacto: Domingo 11/octubre/26 | 03:00 p. m.
     const fechaHoraSMS = `${diaCapitalizado} ${diaNum}/${mesNombre}/${anioCorto} | ${horaFormateadaSMS}`;
-    // === GENERACIÓN DEL CÓDIGO DE CLIENTE ===
+
     const inicialN = nombres.charAt(0).toUpperCase();
     const inicialA = apellidos.charAt(0).toUpperCase();
     const ultimos4 = cedula.slice(-4);
-    const codigoUnico = `${inicialN}${inicialA}-${ultimos4}`; // Ej: MA-5760
+    const codigoUnico = `${inicialN}${inicialA}-${ultimos4}`;
     const nombreCompleto = `${nombres.toUpperCase()} ${apellidos.toUpperCase()}`;
 
-    const inputFotoCliente = document.getElementById('cli-foto-perfil'); 
-    const inputFotoCedula = document.getElementById('cli-foto-cedula');   
+    const inputFotoCliente = document.getElementById('cli-foto-perfil');
+    const inputFotoCedula = document.getElementById('cli-foto-cedula');
 
     let urlFotoCliente = null;
     let urlFotoCedula = null;
@@ -159,84 +150,115 @@ async function registrarCliente() {
     if (idEditando !== null) {
         const clienteExistente = listaClientesGlobal.find(c => c.id === idEditando);
         if (clienteExistente) {
-            urlFotoCliente = clienteExistente.url_foto_cliente; 
-            urlFotoCedula = clienteExistente.url_foto_cedula;   
+            urlFotoCliente = clienteExistente.url_foto_cliente;
+            urlFotoCedula = clienteExistente.url_foto_cedula;
         }
     }
 
     if (inputFotoCliente && inputFotoCliente.files.length > 0) {
-        const archivoPerfil = inputFotoCliente.files[0]; 
-        const nombreArchivo = `perfil_${cedula}_${Date.now()}.${archivoPerfil.name.split('.').pop()}`; 
-        const { data, error: errorPerfil } = await supabaseClient.storage.from('fotos_clientes').upload(nombreArchivo, archivoPerfil);
+        const archivoPerfil = inputFotoCliente.files[0];
+        const nombreArchivo = `perfil_${cedula}_${Date.now()}.${archivoPerfil.name.split('.').pop()}`;
+        const { error: errorPerfil } = await supabaseClient.storage.from('fotos_clientes').upload(nombreArchivo, archivoPerfil);
         if (errorPerfil) { alert("⚠️ Error foto perfil: " + errorPerfil.message); return; }
         const { data: urlPublica } = supabaseClient.storage.from('fotos_clientes').getPublicUrl(nombreArchivo);
-        urlFotoCliente = urlPublica.publicUrl; 
+        urlFotoCliente = urlPublica.publicUrl;
     }
 
     if (inputFotoCedula && inputFotoCedula.files.length > 0) {
-        const archivoCedula = inputFotoCedula.files[0]; 
-        const nombreArchivoCed = `cedula_${cedula}_${Date.now()}.${archivoCedula.name.split('.').pop()}`; 
-        const { data, error: errorCedula } = await supabaseClient.storage.from('fotos_clientes').upload(nombreArchivoCed, archivoCedula);
+        const archivoCedula = inputFotoCedula.files[0];
+        const nombreArchivoCed = `cedula_${cedula}_${Date.now()}.${archivoCedula.name.split('.').pop()}`;
+        const { error: errorCedula } = await supabaseClient.storage.from('fotos_clientes').upload(nombreArchivoCed, archivoCedula);
         if (errorCedula) { alert("⚠️ Error foto cédula: " + errorCedula.message); return; }
         const { data: urlPublicaCed } = supabaseClient.storage.from('fotos_clientes').getPublicUrl(nombreArchivoCed);
-        urlFotoCedula = urlPublicaCed.publicUrl; 
+        urlFotoCedula = urlPublicaCed.publicUrl;
     }
 
-    // 🔥 INYECCIÓN DEL PERFIL DE MORA AQUÍ
-    const datosCliente = { 
-        nombres, apellidos, cedula, whatsapp, correo, sector, ruta, direccion, referencia, 
+    const datosCliente = {
+        nombres, apellidos, cedula, whatsapp, correo, sector, ruta, direccion, referencia,
         tel_referencia, observaciones, nivel, limite_creditos, garante_id, perfil_cobro,
-        fecha_ingreso: idEditando === null ? fechaRegistro : (listaClientesGlobal.find(c => c.id === idEditando)?.fecha_ingreso || fechaRegistro), 
-        usuario_registro: 'Administrador', url_foto_cliente: urlFotoCliente, url_foto_cedula: urlFotoCedula    
+        fecha_ingreso: idEditando === null ? fechaRegistro : (listaClientesGlobal.find(c => c.id === idEditando)?.fecha_ingreso || fechaRegistro),
+        usuario_registro: 'Administrador', url_foto_cliente: urlFotoCliente, url_foto_cedula: urlFotoCedula
     };
 
     // -------------------------------------------------------------------------
-    // 7. ENVÍO A SUPABASE Y SMS CON CÓDIGO BANCARIO Y FECHA
+    // 7. ENVÍO A SUPABASE Y CENTRAL UNIFICADA ALPHA (WHATSAPP / SMS / AMBOS)
     // -------------------------------------------------------------------------
     if (idEditando === null) {
         // ==========================================
         // RUTA 1: CLIENTE NUEVO
         // ==========================================
-        const { data, error } = await supabaseClient.from('clientes').insert([datosCliente]);
+        const { error } = await supabaseClient.from('clientes').insert([datosCliente]);
 
         if (error) {
             alert("Error de Registro: " + error.message);
         } else {
-            let cobrarAfiliacion = confirm(`💰 COBRO DE AFILIACIÓN\n\n¿Deseas cobrar $1.00 de afiliación por ingresar este cliente al sistema?\n\n🟢 ACEPTAR = Cobrar $1.00\n🔴 CANCELAR = Gratis`);
+            const cobrarAfiliacion = confirm(`💰 COBRO DE AFILIACIÓN\n\n¿Deseas cobrar $1.00 de afiliación por ingresar este cliente al sistema?\n\n🟢 ACEPTAR = Cobrar $1.00\n🔴 CANCELAR = Gratis`);
 
             if (cobrarAfiliacion) {
                 try {
                     const { data: cajaData } = await supabaseClient.from('cajas_capital').select('saldo_actual').eq('id', 1).single();
                     await supabaseClient.from('cajas_capital').update({ saldo_actual: parseFloat(cajaData.saldo_actual) + 1.00 }).eq('id', 1);
-                    
+
                     await supabaseClient.from('historial_capital').insert([{
                         caja_id: 1, monto: 1.00,
                         concepto: `🟢 INGRESO: Afiliación nuevo cliente - ${codigoUnico} ${nombreCompleto}`
                     }]);
-                    
+
                     if (typeof cargarDatosCapital === 'function') cargarDatosCapital();
                     if (typeof cargarHistorialCapital === 'function') cargarHistorialCapital();
                 } catch (errorCobro) { console.error("Error contable:", errorCobro); }
             }
 
-          try {
-                // SMS PROFESIONAL (Fecha y Código separados)
-                const msjBienvenida = `=== SISTEMA ALPHA ===\n${fechaHoraSMS}\n\n🆔 ${codigoUnico}\n\nHola ${nombreCompleto}, tu registro ha sido exitoso.\n\nA partir de ahora podras acceder a nuestra linea de creditos.\n\nConserva este msj. ¡Gracias!\n🚫 POR FAVOR, NO RESPONDER A ESTE MENSAJE.`;
-                if (typeof enviarSMSAutomatico === 'function') {
-                    // 1. Envía al cliente
-                    await enviarSMSAutomatico(whatsapp, msjBienvenida);
-                    
-                    // 2. 🔥 ENVÍA COPIA AL GERENTE (Solo si el cliente no usó tu número)
-                    if (whatsapp !== numeroGerente) {
-                        await enviarSMSAutomatico(numeroGerente, `[COPIA NUEVO] ${codigoUnico}\n\n${msjBienvenida}`);
+            // 🪟 VENTANA MODERNA DE 4 BOTONES
+            const canalElegido = typeof window.elegirCanalComunicacionAlpha === 'function'
+                ? await window.elegirCanalComunicacionAlpha({
+                    titulo: `Bienvenida — ${codigoUnico}`,
+                    subtitulo: `👤 ${nombreCompleto}${cobrarAfiliacion ? ' • Afiliación $1.00' : ' • Cortesía'}`,
+                    conImagen: false
+                })
+                : 'sms';
+
+            if (canalElegido !== 'ninguno') {
+                try {
+                    // 📲 Formato Compacto para SMS
+                    const msjBienvenidaSMS = `=== SISTEMA ALPHA ===\n${fechaHoraSMS}\n\n🆔 ${codigoUnico}\n\nHola ${nombreCompleto}, tu registro ha sido exitoso.\n\nA partir de ahora podras acceder a nuestra linea de creditos.\n\nConserva este msj. ¡Gracias!\n🚫 POR FAVOR, NO RESPONDER A ESTE MENSAJE.`;
+
+                    // 💬 Formato Ejecutivo para WhatsApp
+                    const notaAfilWA = cobrarAfiliacion
+                        ? `\n💰 *Afiliación:* $1.00 (Cancelado)`
+                        : `\n🎁 *Afiliación:* Cortesía sin costo`;
+
+                    const msjBienvenidaWA = `🏛️ *SISTEMA ALPHA — BIENVENIDO*\n📅 _${fechaHoraSMS}_\n━━━━━━━━━━━━━━━━━━━━\n🆔 *Código Cliente:* \`${codigoUnico}\`\n👤 *Titular:* ${nombreCompleto}\n\n🎉 *¡REGISTRO EXITOSO!*\nLe damos la más cordial bienvenida. Su ficha ya está activa y a partir de ahora puede acceder a nuestra línea de créditos.\n\n⭐ *Categoría:* ${nivel}\n🔢 *Cupo Activo:* Hasta ${limite_creditos} crédito(s)${notaAfilWA}\n━━━━━━━━━━━━━━━━━━━━\n📌 _Conserve su código de cliente para futuras gestiones._\n🙏 ¡Gracias por su confianza!\n\n🚫 _Mensaje automático — Por favor no responder._`;
+
+                    if (typeof window.enviarComunicacionAlpha === 'function') {
+                        await window.enviarComunicacionAlpha({
+                            canal: canalElegido,
+                            telefono: whatsapp,
+                            nombreCliente: nombreCompleto,
+                            mensajeSMS: msjBienvenidaSMS,
+                            mensajeWA: msjBienvenidaWA,
+                            copiaGerenteSMS: true,
+                            etiquetaCopiaGerente: `[COPIA NUEVO] ${codigoUnico}`
+                        });
+                    } else if (typeof enviarSMSAutomatico === 'function') {
+                        await enviarSMSAutomatico(whatsapp, msjBienvenidaSMS);
+                        if (whatsapp !== numeroGerente) {
+                            await enviarSMSAutomatico(numeroGerente, `[COPIA NUEVO] ${codigoUnico}\n\n${msjBienvenidaSMS}`);
+                        }
                     }
-                }
-            } catch (errorSMS) { console.error("Error SMS:", errorSMS); }
+                } catch (errorEnvio) { console.error("Error envío bienvenida:", errorEnvio); }
+            } else if (typeof window.mostrarToastAlpha === 'function') {
+                window.mostrarToastAlpha(
+                    cobrarAfiliacion
+                        ? `✅ ${codigoUnico} guardado y $1.00 cobrado.`
+                        : `✅ ${codigoUnico} guardado (Gratis).`,
+                    'ok'
+                );
+            } else {
+                alert(cobrarAfiliacion ? `✅ ¡${codigoUnico} guardado y $1.00 cobrado!` : `✅ ¡${codigoUnico} guardado (Gratis)!`);
+            }
 
-            if (cobrarAfiliacion) { alert(`✅ ¡${codigoUnico} guardado, $1.00 cobrado y SMS enviado!`);
-            } else { alert(`✅ ¡${codigoUnico} guardado (Gratis) y SMS enviado!`); }
-
-            if (typeof limpiarFormularioClientes === 'function') limpiarFormularioClientes(); 
+            if (typeof limpiarFormularioClientes === 'function') limpiarFormularioClientes();
             if (typeof cargarClientes === 'function') cargarClientes();
         }
 
@@ -244,46 +266,78 @@ async function registrarCliente() {
         // ==========================================
         // RUTA 2: EDICIÓN DE CLIENTE
         // ==========================================
-        const { data, error } = await supabaseClient.from('clientes').update(datosCliente).eq('id', idEditando);
+        const { error } = await supabaseClient.from('clientes').update(datosCliente).eq('id', idEditando);
 
         if (error) {
             alert("Error al actualizar: " + error.message);
         } else {
-            let cobrarEdicion = confirm(`💰 COBRO POR ACTUALIZACIÓN\n\n¿Deseas cobrar $0.50 por actualizar los datos de este cliente?\n\n🟢 ACEPTAR = Cobrar $0.50\n🔴 CANCELAR = Gratis`);
+            const cobrarEdicion = confirm(`💰 COBRO POR ACTUALIZACIÓN\n\n¿Deseas cobrar $0.50 por actualizar los datos de este cliente?\n\n🟢 ACEPTAR = Cobrar $0.50\n🔴 CANCELAR = Gratis`);
 
             if (cobrarEdicion) {
                 try {
                     const { data: cajaData } = await supabaseClient.from('cajas_capital').select('saldo_actual').eq('id', 1).single();
                     await supabaseClient.from('cajas_capital').update({ saldo_actual: parseFloat(cajaData.saldo_actual) + 0.50 }).eq('id', 1);
-                    
+
                     await supabaseClient.from('historial_capital').insert([{
                         caja_id: 1, monto: 0.50,
                         concepto: `🟢 INGRESO: Actualización de datos - ${codigoUnico} ${nombreCompleto}`
                     }]);
-                    
+
                     if (typeof cargarDatosCapital === 'function') cargarDatosCapital();
                     if (typeof cargarHistorialCapital === 'function') cargarHistorialCapital();
                 } catch (errorCobro) { console.error("Error contable:", errorCobro); }
             }
 
-           try {
-                // SMS PROFESIONAL (Fecha y Código separados)
-                const msjActualizacion = `=== SISTEMA ALPHA ===\n${fechaHoraSMS}\n\n🆔 ${codigoUnico}\n\nHola ${nombreCompleto}, tus datos han sido actualizados exitosamente en nuestro sistema.\n\nConserva este msj. ¡Gracias!\n🚫 POR FAVOR, NO RESPONDER A ESTE MENSAJE.`;
-                if (typeof enviarSMSAutomatico === 'function') {
-                    // 1. Envía al cliente
-                    await enviarSMSAutomatico(whatsapp, msjActualizacion);
-                    
-                    // 2. 🔥 ENVÍA COPIA AL GERENTE
-                    if (whatsapp !== numeroGerente) {
-                        await enviarSMSAutomatico(numeroGerente, `[COPIA EDICIÓN] ${codigoUnico}\n\n${msjActualizacion}`);
+            // 🪟 VENTANA MODERNA DE 4 BOTONES
+            const canalElegido = typeof window.elegirCanalComunicacionAlpha === 'function'
+                ? await window.elegirCanalComunicacionAlpha({
+                    titulo: `Actualización de Datos — ${codigoUnico}`,
+                    subtitulo: `👤 ${nombreCompleto}${cobrarEdicion ? ' • Gestión $0.50' : ' • Cortesía'}`,
+                    conImagen: false
+                })
+                : 'sms';
+
+            if (canalElegido !== 'ninguno') {
+                try {
+                    // 📲 Formato Compacto para SMS
+                    const msjActualizacionSMS = `=== SISTEMA ALPHA ===\n${fechaHoraSMS}\n\n🆔 ${codigoUnico}\n\nHola ${nombreCompleto}, tus datos han sido actualizados exitosamente en nuestro sistema.\n\nConserva este msj. ¡Gracias!\n🚫 POR FAVOR, NO RESPONDER A ESTE MENSAJE.`;
+
+                    // 💬 Formato Ejecutivo para WhatsApp
+                    const notaCostoWA = cobrarEdicion
+                        ? `\n💰 *Cargo por gestión:* $0.50 (Cancelado)`
+                        : `\n🎁 *Actualización:* Sin costo`;
+
+                    const msjActualizacionWA = `🏛️ *SISTEMA ALPHA — ACTUALIZACIÓN DE FICHA*\n📅 _${fechaHoraSMS}_\n━━━━━━━━━━━━━━━━━━━━\n🆔 *Código Cliente:* \`${codigoUnico}\`\n👤 *Titular:* ${nombreCompleto}\n\n✏️ *DATOS ACTUALIZADOS EXITOSAMENTE*\nLe confirmamos que la información de su perfil ha sido renovada correctamente en nuestra base de datos.\n\n📍 *Sector / Ruta:* ${sector} (${ruta})\n⭐ *Categoría:* ${nivel}${notaCostoWA}\n━━━━━━━━━━━━━━━━━━━━\n🛡️ _Su cuenta y documentación se mantienen al día._\n🙏 ¡Gracias por su confianza!\n\n🚫 _Mensaje automático — Por favor no responder._`;
+
+                    if (typeof window.enviarComunicacionAlpha === 'function') {
+                        await window.enviarComunicacionAlpha({
+                            canal: canalElegido,
+                            telefono: whatsapp,
+                            nombreCliente: nombreCompleto,
+                            mensajeSMS: msjActualizacionSMS,
+                            mensajeWA: msjActualizacionWA,
+                            copiaGerenteSMS: true,
+                            etiquetaCopiaGerente: `[COPIA EDICIÓN] ${codigoUnico}`
+                        });
+                    } else if (typeof enviarSMSAutomatico === 'function') {
+                        await enviarSMSAutomatico(whatsapp, msjActualizacionSMS);
+                        if (whatsapp !== numeroGerente) {
+                            await enviarSMSAutomatico(numeroGerente, `[COPIA EDICIÓN] ${codigoUnico}\n\n${msjActualizacionSMS}`);
+                        }
                     }
-                }
-            } catch (errorSMS) { console.error("Error SMS:", errorSMS); }
+                } catch (errorEnvio) { console.error("Error envío actualización:", errorEnvio); }
+            } else if (typeof window.mostrarToastAlpha === 'function') {
+                window.mostrarToastAlpha(
+                    cobrarEdicion
+                        ? `✅ Datos de ${codigoUnico} actualizados y $0.50 cobrados.`
+                        : `✅ Datos de ${codigoUnico} actualizados (Gratis).`,
+                    'ok'
+                );
+            } else {
+                alert(cobrarEdicion ? `✅ ¡Datos de ${codigoUnico} actualizados y $0.50 cobrados!` : `✅ ¡Datos de ${codigoUnico} actualizados (Gratis)!`);
+            }
 
-            if (cobrarEdicion) { alert(`✅ ¡Datos de ${codigoUnico} actualizados, $0.50 cobrados y SMS enviado!`);
-            } else { alert(`✅ ¡Datos de ${codigoUnico} actualizados (Gratis) y SMS enviado!`); }
-
-            if (typeof limpiarFormularioClientes === 'function') limpiarFormularioClientes(); 
+            if (typeof limpiarFormularioClientes === 'function') limpiarFormularioClientes();
             if (typeof cargarClientes === 'function') cargarClientes();
         }
     }

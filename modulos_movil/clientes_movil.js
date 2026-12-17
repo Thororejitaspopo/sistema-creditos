@@ -1,5 +1,5 @@
 // =========================================================================
-// 👥 MÓDULO MAESTRO DE CLIENTES (CLON MÓVIL EXACTO DE PC)
+// 👥 MÓDULO MAESTRO DE CLIENTES (CLON MÓVIL — CENTRAL UNIFICADA ALPHA)
 // Archivo: modulos_movil/clientes_movil.js
 // =========================================================================
 
@@ -77,7 +77,7 @@ window.actualizarLimiteMovil = function() {
     campo.value = limite;
 };
 
-// 3. REGISTRAR O ACTUALIZAR CLIENTE
+// 3. REGISTRAR O ACTUALIZAR CLIENTE (CONECTADO A CENTRAL ALPHA)
 window.registrarClienteMovil = async function() {
     const supa = window.supabaseClient;
     const idEditando = window.idClienteEditandoMovil;
@@ -141,8 +141,10 @@ window.registrarClienteMovil = async function() {
     const diaNum = String(ahora.getDate()).padStart(2, '0');
     const mesNombre = meses[ahora.getMonth()];
     const anio = ahora.getFullYear();
-    let h = ahora.getHours(); const min = String(ahora.getMinutes()).padStart(2, '0');
-    const ampm = h >= 12 ? 'Pm' : 'Am'; h = h % 12 || 12;
+    let h = ahora.getHours();
+    const min = String(ahora.getMinutes()).padStart(2, '0');
+    const ampm = h >= 12 ? 'Pm' : 'Am';
+    h = h % 12 || 12;
     const fechaRegistro = `${nombreDia} ${diaNum}/${mesNombre}/${anio} hora ${h}:${min} ${ampm}`;
 
     const diaCap = nombreDia.charAt(0).toUpperCase() + nombreDia.slice(1);
@@ -189,6 +191,9 @@ window.registrarClienteMovil = async function() {
 
     try {
         if (idEditando === null) {
+            // ==========================================
+            // RUTA 1: CLIENTE NUEVO
+            // ==========================================
             const { error } = await supa.from('clientes').insert([datosCliente]);
             if (error) throw error;
 
@@ -199,12 +204,50 @@ window.registrarClienteMovil = async function() {
                 await supa.from('historial_capital').insert([{ caja_id: 1, monto: 1.00, concepto: `🟢 INGRESO: Afiliación nuevo cliente - ${codigoUnico} ${nombreCompleto}` }]);
             }
 
-            const msj = `=== SISTEMA ALPHA ===\n${fechaHoraSMS}\n\n🆔 ${codigoUnico}\n\nHola ${nombreCompleto}, tu registro ha sido exitoso.\n\nA partir de ahora podrás acceder a nuestra línea de créditos.\n\nConserva este msj. ¡Gracias!\n🚫 POR FAVOR, NO RESPONDER A ESTE MENSAJE.`;
-            await enviarSMSClienteMovil(whatsapp, msj);
-            if (whatsapp !== numeroGerente) await enviarSMSClienteMovil(numeroGerente, `[COPIA NUEVO] ${codigoUnico}\n\n${msj}`);
+            // 🪟 VENTANA MODERNA DE 4 BOTONES
+            const canalElegido = typeof window.elegirCanalComunicacionAlpha === 'function'
+                ? await window.elegirCanalComunicacionAlpha({
+                    titulo: `Bienvenida — ${codigoUnico}`,
+                    subtitulo: `👤 ${nombreCompleto}${cobrar ? ' • Afiliación $1.00' : ' • Cortesía'}`,
+                    conImagen: false
+                })
+                : 'sms';
 
-            alert(cobrar ? `✅ ¡${codigoUnico} guardado, $1.00 cobrado y SMS enviado!` : `✅ ¡${codigoUnico} guardado (Gratis) y SMS enviado!`);
+            if (canalElegido !== 'ninguno') {
+                const msjBienvenidaSMS = `=== SISTEMA ALPHA ===\n${fechaHoraSMS}\n\n🆔 ${codigoUnico}\n\nHola ${nombreCompleto}, tu registro ha sido exitoso.\n\nA partir de ahora podrás acceder a nuestra línea de créditos.\n\nConserva este msj. ¡Gracias!\n🚫 POR FAVOR, NO RESPONDER A ESTE MENSAJE.`;
+
+                const notaAfilWA = cobrar
+                    ? `\n💰 *Afiliación:* $1.00 (Cancelado)`
+                    : `\n🎁 *Afiliación:* Cortesía sin costo`;
+
+                const msjBienvenidaWA = `🏛️ *SISTEMA ALPHA — BIENVENIDO*\n📅 _${fechaHoraSMS}_\n━━━━━━━━━━━━━━━━━━━━\n🆔 *Código Cliente:* \`${codigoUnico}\`\n👤 *Titular:* ${nombreCompleto}\n\n🎉 *¡REGISTRO EXITOSO!*\nLe damos la más cordial bienvenida. Su ficha ya está activa y a partir de ahora puede acceder a nuestra línea de créditos.\n\n⭐ *Categoría:* ${nivel}\n🔢 *Cupo Activo:* Hasta ${limite_creditos} crédito(s)${notaAfilWA}\n━━━━━━━━━━━━━━━━━━━━\n📌 _Conserve su código de cliente para futuras gestiones._\n🙏 ¡Gracias por su confianza!\n\n🚫 _Mensaje automático — Por favor no responder._`;
+
+                if (typeof window.enviarComunicacionAlpha === 'function') {
+                    await window.enviarComunicacionAlpha({
+                        canal: canalElegido,
+                        telefono: whatsapp,
+                        nombreCliente: nombreCompleto,
+                        mensajeSMS: msjBienvenidaSMS,
+                        mensajeWA: msjBienvenidaWA,
+                        copiaGerenteSMS: true,
+                        etiquetaCopiaGerente: `[COPIA NUEVO] ${codigoUnico}`
+                    });
+                } else {
+                    await enviarSMSClienteMovil(whatsapp, msjBienvenidaSMS);
+                    if (whatsapp !== numeroGerente) await enviarSMSClienteMovil(numeroGerente, `[COPIA NUEVO] ${codigoUnico}\n\n${msjBienvenidaSMS}`);
+                }
+            } else if (typeof window.mostrarToastAlpha === 'function') {
+                window.mostrarToastAlpha(
+                    cobrar ? `✅ ${codigoUnico} guardado y $1.00 cobrado.` : `✅ ${codigoUnico} guardado (Gratis).`,
+                    'ok'
+                );
+            } else {
+                alert(cobrar ? `✅ ¡${codigoUnico} guardado y $1.00 cobrado!` : `✅ ¡${codigoUnico} guardado (Gratis)!`);
+            }
         } else {
+            // ==========================================
+            // RUTA 2: EDICIÓN DE CLIENTE
+            // ==========================================
             const { error } = await supa.from('clientes').update(datosCliente).eq('id', idEditando);
             if (error) throw error;
 
@@ -215,11 +258,46 @@ window.registrarClienteMovil = async function() {
                 await supa.from('historial_capital').insert([{ caja_id: 1, monto: 0.50, concepto: `🟢 INGRESO: Actualización de datos - ${codigoUnico} ${nombreCompleto}` }]);
             }
 
-            const msj = `=== SISTEMA ALPHA ===\n${fechaHoraSMS}\n\n🆔 ${codigoUnico}\n\nHola ${nombreCompleto}, tus datos han sido actualizados exitosamente en nuestro sistema.\n\nConserva este msj. ¡Gracias!\n🚫 POR FAVOR, NO RESPONDER A ESTE MENSAJE.`;
-            await enviarSMSClienteMovil(whatsapp, msj);
-            if (whatsapp !== numeroGerente) await enviarSMSClienteMovil(numeroGerente, `[COPIA EDICIÓN] ${codigoUnico}\n\n${msj}`);
+            // 🪟 VENTANA MODERNA DE 4 BOTONES
+            const canalElegido = typeof window.elegirCanalComunicacionAlpha === 'function'
+                ? await window.elegirCanalComunicacionAlpha({
+                    titulo: `Actualización de Datos — ${codigoUnico}`,
+                    subtitulo: `👤 ${nombreCompleto}${cobrar ? ' • Gestión $0.50' : ' • Cortesía'}`,
+                    conImagen: false
+                })
+                : 'sms';
 
-            alert(cobrar ? `✅ ¡Datos de ${codigoUnico} actualizados, $0.50 cobrados y SMS enviado!` : `✅ ¡Datos de ${codigoUnico} actualizados (Gratis) y SMS enviado!`);
+            if (canalElegido !== 'ninguno') {
+                const msjActualizacionSMS = `=== SISTEMA ALPHA ===\n${fechaHoraSMS}\n\n🆔 ${codigoUnico}\n\nHola ${nombreCompleto}, tus datos han sido actualizados exitosamente en nuestro sistema.\n\nConserva este msj. ¡Gracias!\n🚫 POR FAVOR, NO RESPONDER A ESTE MENSAJE.`;
+
+                const notaCostoWA = cobrar
+                    ? `\n💰 *Cargo por gestión:* $0.50 (Cancelado)`
+                    : `\n🎁 *Actualización:* Sin costo`;
+
+                const msjActualizacionWA = `🏛️ *SISTEMA ALPHA — ACTUALIZACIÓN DE FICHA*\n📅 _${fechaHoraSMS}_\n━━━━━━━━━━━━━━━━━━━━\n🆔 *Código Cliente:* \`${codigoUnico}\`\n👤 *Titular:* ${nombreCompleto}\n\n✏️ *DATOS ACTUALIZADOS EXITOSAMENTE*\nLe confirmamos que la información de su perfil ha sido renovada correctamente en nuestra base de datos.\n\n📍 *Sector / Ruta:* ${sector} (${ruta})\n⭐ *Categoría:* ${nivel}${notaCostoWA}\n━━━━━━━━━━━━━━━━━━━━\n🛡️ _Su cuenta y documentación se mantienen al día._\n🙏 ¡Gracias por su confianza!\n\n🚫 _Mensaje automático — Por favor no responder._`;
+
+                if (typeof window.enviarComunicacionAlpha === 'function') {
+                    await window.enviarComunicacionAlpha({
+                        canal: canalElegido,
+                        telefono: whatsapp,
+                        nombreCliente: nombreCompleto,
+                        mensajeSMS: msjActualizacionSMS,
+                        mensajeWA: msjActualizacionWA,
+                        copiaGerenteSMS: true,
+                        etiquetaCopiaGerente: `[COPIA EDICIÓN] ${codigoUnico}`
+                    });
+                } else {
+                    await enviarSMSClienteMovil(whatsapp, msjActualizacionSMS);
+                    if (whatsapp !== numeroGerente) await enviarSMSClienteMovil(numeroGerente, `[COPIA EDICIÓN] ${codigoUnico}\n\n${msjActualizacionSMS}`);
+                }
+            } else if (typeof window.mostrarToastAlpha === 'function') {
+                window.mostrarToastAlpha(
+                    cobrar ? `✅ Datos de ${codigoUnico} actualizados y $0.50 cobrados.` : `✅ Datos de ${codigoUnico} actualizados (Gratis).`,
+                    'ok'
+                );
+            } else {
+                alert(cobrar ? `✅ ¡Datos de ${codigoUnico} actualizados y $0.50 cobrados!` : `✅ ¡Datos de ${codigoUnico} actualizados (Gratis)!`);
+            }
         }
 
         window.limpiarFormularioClientesMovil();
@@ -263,7 +341,7 @@ window.renderizarListaClientesMovil = function(clientes) {
         else if ((c.nivel || '').includes('Plata')) colorNivel = '#475569';
         else if ((c.nivel || '').includes('Diamante')) colorNivel = '#7c3aed';
 
-       return `
+        return `
         <div style="background:white; border:1px solid #e2e8f0; border-radius:12px; padding:14px; margin-bottom:12px; box-shadow:0 2px 6px rgba(15,23,42,0.04);">
             <div style="display:flex; align-items:center; gap:12px;">
                 <div style="width:42px; height:42px; border-radius:50%; background:#e0f2fe; color:#0284c7; font-weight:900; font-size:14px; display:flex; align-items:center; justify-content:center; flex-shrink:0;">${inic}</div>
