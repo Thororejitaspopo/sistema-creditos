@@ -1325,16 +1325,16 @@ let alertaCongelado = c.estado === 'congelado' ? ' [🧊 CONGELADO]' : '';
 
     async function cargarEstadoCuentaCreditoMovil(idCreditoInput) {
         if (!idCreditoInput) return;
-        
+
         const idCredito = parseInt(idCreditoInput, 10);
-        
+
         const supa = await esperarSupabase();
         try {
             const { data: pagosFrescos } = await supa.from('historial_pagos').select('id_credito, abono_total, monto_interes, fecha_pago').eq('id_credito', idCredito);
-            if(pagosFrescos) {
-                 windowPagosGlobal = windowPagosGlobal.filter(p => p.id_credito !== idCredito).concat(pagosFrescos);
+            if (pagosFrescos) {
+                windowPagosGlobal = windowPagosGlobal.filter(p => p.id_credito !== idCredito).concat(pagosFrescos);
             }
-        } catch(e) { console.error("Error refrescando pagos:", e); }
+        } catch (e) { console.error("Error refrescando pagos:", e); }
 
         const encontrado = (window.listaCreditosActivosCliente || []).find(c => c.id === idCredito);
         if (!encontrado) return;
@@ -1342,7 +1342,7 @@ let alertaCongelado = c.estado === 'congelado' ? ' [🧊 CONGELADO]' : '';
 
         let totalPagadoHastaHoy = 0;
         windowInteresYaPagado = 0;
-        
+
         windowPagosGlobal.forEach(p => {
             if (p.id_credito === idCredito) {
                 totalPagadoHastaHoy += parseFloat(p.abono_total || 0);
@@ -1359,17 +1359,17 @@ let alertaCongelado = c.estado === 'congelado' ? ' [🧊 CONGELADO]' : '';
         const iA = (cli.apellidos || '').trim().charAt(0);
         const u4 = (cli.cedula || '').trim().slice(-4);
         const refFinal = `${iN}${iA}-${u4}`.toUpperCase();
-        
+
         let numeroCredito = 1;
-        if(window.listaCreditosActivosCliente) {
-             const todosDelCliente = window.listaCreditosActivosCliente.sort((a,b) => a.id - b.id);
-             numeroCredito = todosDelCliente.findIndex(c => c.id === idCredito) + 1;
+        if (window.listaCreditosActivosCliente) {
+            const todosDelCliente = window.listaCreditosActivosCliente.sort((a, b) => a.id - b.id);
+            numeroCredito = todosDelCliente.findIndex(c => c.id === idCredito) + 1;
         }
         const creCifrado = cifrarNumeroCreditoMovil(numeroCredito);
         const refTextoCompleto = `CRE #${numeroCredito} [${creCifrado}]`;
 
         let fechaEmisionStr = 'N/A';
-        if(encontrado.fecha_emision) {
+        if (encontrado.fecha_emision) {
             let fEmi = new Date(encontrado.fecha_emision);
             if (!isNaN(fEmi.getTime())) {
                 const dias = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
@@ -1387,11 +1387,11 @@ let alertaCongelado = c.estado === 'congelado' ? ' [🧊 CONGELADO]' : '';
         document.getElementById('lbl-recaudacion-fecha-emision').innerText = fechaEmisionStr;
         document.getElementById('lbl-recaudacion-cliente').innerText = `${cli.nombres} ${cli.apellidos}`.toUpperCase();
         document.getElementById('lbl-recaudacion-cedula').innerText = `Cédula: ${cli.cedula || 'N/A'}`;
-        
+
         let cuotaFinal = parseFloat(encontrado.valor_cuota) || 1;
         let frecuenciaDB = (encontrado.frecuencia_pago || 'DIARIO').toUpperCase();
         let frecuenciaFinal = '';
-        
+
         if (frecuenciaDB.includes('DIARIO')) frecuenciaFinal = 'LUN A SÁB';
         else if (frecuenciaDB.includes('SEMANAL')) frecuenciaFinal = 'SEMANAL';
         else if (frecuenciaDB.includes('QUINCENAL')) frecuenciaFinal = 'QUINCENAL';
@@ -1405,12 +1405,12 @@ let alertaCongelado = c.estado === 'congelado' ? ' [🧊 CONGELADO]' : '';
             const acuerdoLower = textoAcuerdo.toLowerCase();
             const matchMonto = textoAcuerdo.match(/\$?\s*(\d+(\.\d{1,2})?)/);
             if (matchMonto) cuotaFinal = parseFloat(matchMonto[1]);
-            
+
             if (acuerdoLower.includes('diario') || acuerdoLower.includes('al dia')) frecuenciaFinal = 'LUN A SÁB';
             else if (acuerdoLower.includes('semanal') || acuerdoLower.includes('por semana')) frecuenciaFinal = 'SEMANAL';
             else if (acuerdoLower.includes('quincenal') || acuerdoLower.includes('cada 15')) frecuenciaFinal = 'QUINCENAL';
             else if (acuerdoLower.includes('mensual') || acuerdoLower.includes('al mes')) frecuenciaFinal = 'MENSUAL';
-            
+
             document.getElementById('lbl-recaudacion-cuota').innerHTML = `<span style="color: #ca8a04; background: #fef08a; padding: 2px 5px; border-radius: 4px; font-weight: bold;">$${cuotaFinal.toFixed(2)}</span>`;
             document.getElementById('lbl-recaudacion-frecuencia').innerHTML = `<span style="color: #ca8a04;">${frecuenciaFinal} (CONG.)</span>`;
         } else {
@@ -1419,23 +1419,24 @@ let alertaCongelado = c.estado === 'congelado' ? ' [🧊 CONGELADO]' : '';
         }
 
         document.getElementById('lbl-recaudacion-total').innerHTML = `<strong>$${parseFloat(encontrado.total_pagar).toFixed(2)}</strong>`;
-        
+
         let cuotasPendientes = Math.ceil(window.creditoSeleccionadoCobro.saldoNeto / cuotaFinal);
         const numeroCuotasOriginales = parseInt(encontrado.num_cuotas) || 1;
         let cuotasPagadas = numeroCuotasOriginales - cuotasPendientes;
         if (cuotasPagadas < 0) cuotasPagadas = 0;
 
         const textoCuotasTotales = textoAcuerdo !== '' ? 'N/A' : `<strong>${numeroCuotasOriginales}</strong>`;
-        
+
         document.getElementById('lbl-recaudacion-num-cuotas').innerHTML = `${textoCuotasTotales} <div style="display: flex; gap: 4px; margin-top: 4px; justify-content: flex-end;"><span style="color: #15803d; font-size: 10px; font-weight: bold;">(✔️ ${cuotasPagadas} Pagadas)</span> <span style="color: #ef4444; font-size: 10px; font-weight: bold;">(${cuotasPendientes} Pendientes)</span></div>`;
 
-       const moraGuardada = parseFloat(encontrado.monto_mora) || 0;
-const saldoRealCalculado = (parseFloat(encontrado.total_pagar) + moraGuardada) - totalPagadoHastaHoy;
-const saldoFinalMora = saldoRealCalculado > 0 ? saldoRealCalculado : 0;
-        
+        const moraGuardada = parseFloat(encontrado.monto_mora) || 0;
+        const saldoRealCalculado = (parseFloat(encontrado.total_pagar) + moraGuardada) - totalPagadoHastaHoy;
+        const saldoFinalMora = saldoRealCalculado > 0 ? saldoRealCalculado : 0;
+        window.creditoSeleccionadoCobro.saldoRealConMora = parseFloat(saldoFinalMora.toFixed(2));
+
         let htmlSaldoNeto = `<div style="display: flex; flex-direction: column; align-items: flex-end; line-height: 1.2;">
             <span style="font-size: 24px; font-weight: 900; color: #dc2626; white-space: nowrap;">$${saldoFinalMora.toFixed(2)}</span>`;
-        
+
         if (moraGuardada > 0) {
             htmlSaldoNeto += `<span style="font-size: 11px; font-weight: normal; color: #475569; margin-top: 4px; white-space: nowrap;">(Incl. $${moraGuardada.toFixed(2)} mora)</span>`;
         }
@@ -1447,12 +1448,12 @@ const saldoFinalMora = saldoRealCalculado > 0 ? saldoRealCalculado : 0;
         if (encontrado.estado === 'congelado' && textoAcuerdo.trim() !== '') {
             cajaBanderas.innerHTML = `<div style="background: linear-gradient(135deg, #fef08a 0%, #fde047 100%); border: 1px solid #eab308; border-left: 6px solid #ca8a04; border-radius: 8px; padding: 10px; margin-top: 10px; margin-bottom: 15px;"><div style="display: flex; align-items: center; gap: 8px; margin-bottom: 5px;"><span style="font-size: 14px;">🤝</span><span style="color: #854d0e; font-weight: 900; font-size: 11px; text-transform: uppercase;">Acuerdo Activo</span></div><div style="color: #422006; font-size: 12px; font-weight: bold; padding-left: 22px;">"${textoAcuerdo}"</div></div>`;
         } else if (encontrado.estado === 'congelado' && textoAcuerdo.trim() === '') {
-             cajaBanderas.innerHTML = `<div style="background: #e0f2fe; border: 1px solid #bae6fd; border-left: 6px solid #0284c7; border-radius: 8px; padding: 10px; margin-top: 10px; margin-bottom: 15px;"><div style="display: flex; align-items: center; gap: 8px;"><span style="font-size: 14px;">🧊</span><span style="color: #0369a1; font-weight: 800; font-size: 11px;">Cuenta Protegida</span></div></div>`;
+            cajaBanderas.innerHTML = `<div style="background: #e0f2fe; border: 1px solid #bae6fd; border-left: 6px solid #0284c7; border-radius: 8px; padding: 10px; margin-top: 10px; margin-bottom: 15px;"><div style="display: flex; align-items: center; gap: 8px;"><span style="font-size: 14px;">🧊</span><span style="color: #0369a1; font-weight: 800; font-size: 11px;">Cuenta Protegida</span></div></div>`;
         } else {
-            cajaBanderas.innerHTML = ''; 
+            cajaBanderas.innerHTML = '';
         }
 
-let montoSugerido = cuotaFinal;
+        let montoSugerido = cuotaFinal;
         if (saldoFinalMora < montoSugerido) {
             montoSugerido = saldoFinalMora > 0 ? saldoFinalMora : 0;
         }
@@ -1462,7 +1463,7 @@ let montoSugerido = cuotaFinal;
         document.getElementById('panel-recaudacion-activo').style.display = 'block';
 
         simularEnrutamientoFlujo(montoSugerido);
-        
+
         paginaActualAbonos = 1;
         cargarHistorialMovil(idCredito);
     }
@@ -1473,7 +1474,7 @@ let montoSugerido = cuotaFinal;
 
         const moraExtra = parseFloat(window.creditoSeleccionadoCobro.monto_mora) || 0;
         const interesFaltantePorAsegurar = (windowInteresTotalPactado + moraExtra) - windowInteresYaPagado;
-        
+
         let destinoInteres = 0; let destinoCapital = 0;
 
         if (interesFaltantePorAsegurar > 0) {
@@ -1497,9 +1498,6 @@ let montoSugerido = cuotaFinal;
     // =========================================================
     // 🔥 EL MOTOR PRINCIPAL: PROCESAR COBRO EN EL MÓVIL 🔥
     // =========================================================
-   // =========================================================
-    // 🔥 EL MOTOR PRINCIPAL: PROCESAR COBRO EN EL MÓVIL 🔥
-    // =========================================================
     async function procesarCobroOficial() {
         const montoInput = parseFloat(document.getElementById('monto-cobro-input').value);
         const metodoPago = document.getElementById('metodo-pago-seleccionado').value;
@@ -1516,7 +1514,9 @@ let montoSugerido = cuotaFinal;
         }
 
         const moraExtra = parseFloat(window.creditoSeleccionadoCobro.monto_mora) || 0;
-        const saldoRealTotal = parseFloat(window.creditoSeleccionadoCobro.saldoNeto) + moraExtra;
+        const saldoRealTotal = (typeof window.creditoSeleccionadoCobro.saldoRealConMora === 'number')
+            ? window.creditoSeleccionadoCobro.saldoRealConMora
+            : Math.max(0, parseFloat(window.creditoSeleccionadoCobro.saldoNeto || 0) + moraExtra);
 
         if (montoInput > saldoRealTotal) {
             alert(`⚠️ El abono no puede ser mayor al saldo pendiente actual ($${saldoRealTotal.toFixed(2)}).`);
@@ -1525,7 +1525,7 @@ let montoSugerido = cuotaFinal;
 
         if (!confirm(`¿Estás seguro de registrar un cobro de $${montoInput.toFixed(2)} en ${metodoPago.toUpperCase()}?`)) return;
 
-        // 🪟 NUEVA VENTANA MODERNA DE 4 BOTONES (Reemplaza al prompt viejo)
+        // 🪟 VENTANA MODERNA DE 4 BOTONES
         const cliModal = window.creditoSeleccionadoCobro.clientes || {};
         const nombreModal = `${cliModal.nombres || ''} ${cliModal.apellidos || ''}`.trim().toUpperCase();
         const canalElegido = typeof window.elegirCanalComunicacionAlpha === 'function'
@@ -1585,13 +1585,14 @@ let montoSugerido = cuotaFinal;
                 }
             }
 
-            const nuevoSaldo = parseFloat((saldoRealTotal - montoInput).toFixed(2));
+            const deudaTotalReal = parseFloat(window.creditoSeleccionadoCobro.total_pagar || 0) + moraExtra;
+            const nuevoSaldo = Math.max(0, parseFloat((deudaTotalReal - (totalAbonadoPrevio + montoInput)).toFixed(2)));
             const esCancelacionTotal = nuevoSaldo <= 0;
 
             if (esCancelacionTotal) {
                 await supa.from('creditos').update({ estado: 'finalizado', acuerdo_pago: '' }).eq('id', window.creditoSeleccionadoCobro.id);
             } else {
-                // 🚀 REPROGRAMAR LA FECHA DE COBRO (IDÉNTICO A LA PC)
+                // 🚀 REPROGRAMAR LA FECHA DE COBRO
                 try {
                     const { data: dbCredito } = await supa
                         .from('creditos')
@@ -1768,6 +1769,9 @@ let montoSugerido = cuotaFinal;
             if (window.vinoDesdeRutaMovil) {
                 window.vinoDesdeRutaMovil = false;
                 abrirModulo('matriz');
+            } else if (esCancelacionTotal) {
+                if (typeof limpiarSeleccionAnteriorMovil === 'function') limpiarSeleccionAnteriorMovil();
+                if (typeof cargarListaClientesMovil === 'function') await cargarListaClientesMovil();
             } else {
                 await cargarEstadoCuentaCreditoMovil(window.creditoSeleccionadoCobro.id);
             }
@@ -1776,7 +1780,6 @@ let montoSugerido = cuotaFinal;
             alert("❌ Error crítico al registrar abono: " + err.message);
         }
     }
-
     // =========================================================
     // 🎨 RENDERIZADOR DE HISTORIAL PREMIUM (PAGINADO Y DETALLADO)
     // =========================================================
