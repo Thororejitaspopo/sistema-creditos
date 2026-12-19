@@ -63,7 +63,7 @@
                         <option value="Sector 10">📍 Sector 10 (Zona Periférica)</option>
                     </select>
 
-                    <select id="selector-cliente-recaudacion" style="width: 100%; padding: 14px 10px; border: 1px solid #cbd5e1; border-radius: 8px; margin-bottom: 10px; background: white; outline: none; font-size: 14px; font-weight: bold;">
+                  <select id="selector-cliente-recaudacion" onchange="limpiarSeleccionAnteriorMovil()" style="width: 100%; padding: 14px 10px; border: 1px solid #cbd5e1; border-radius: 8px; margin-bottom: 10px; background: white; outline: none; font-size: 14px; font-weight: bold;">
                         <option value="">-- Cliente --</option>
                     </select>
                     
@@ -1225,12 +1225,29 @@ function cifrarNumeroCreditoMovil(numero) {
         }
     }
 
+  function limpiarSeleccionAnteriorMovil() {
+        const panelMulti = document.getElementById('contenedor-multicredito');
+        const selectMulti = document.getElementById('selector-multicredito');
+        const panelActivo = document.getElementById('panel-recaudacion-activo');
+        const msgEspera = document.getElementById('recaudacion-espera-msg');
+
+        if (panelMulti) panelMulti.style.display = 'none';
+        if (selectMulti) selectMulti.innerHTML = '<option value="">-- Seleccione el crédito --</option>';
+        if (panelActivo) panelActivo.style.display = 'none';
+        if (msgEspera) msgEspera.style.display = 'block';
+
+        window.creditoSeleccionadoCobro = null;
+        window.listaCreditosActivosCliente = [];
+        windowPagosGlobal = [];
+        abonosClienteActual = [];
+    }
+
     async function buscarCreditoMovil() {
+        limpiarSeleccionAnteriorMovil();
         const busqueda = document.getElementById('selector-cliente-recaudacion').value.trim();
         if (!busqueda) { alert("⚠️ Selecciona un cliente."); return; }
         const supa = await esperarSupabase();
         if (!supa) return;
-
         try {
             const { data: creditos, error } = await supa
                 .from('creditos')
