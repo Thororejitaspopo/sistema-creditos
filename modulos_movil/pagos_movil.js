@@ -71,7 +71,10 @@
                 </div>
 
                 <div id="contenedor-multicredito" style="display: none; margin: 0 20px 15px 20px; padding: 15px; background: #fef2f2; border: 1px solid #fca5a5; border-radius: 16px;">
-                    <label style="font-size: 12px; font-weight: bold; color: #b91c1c; display: block; margin-bottom: 8px;">⚠️ Tiene múltiples créditos:</label>
+                    <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px;">
+    <label style="font-size: 12px; font-weight: bold; color: #b91c1c; margin: 0;">⚠️ Múltiples créditos:</label>
+    <span id="contador-multicredito" style="background: #dc2626; color: white; font-size: 11px; font-weight: 900; padding: 3px 10px; border-radius: 20px;">💳 Activos: 0</span>
+</div>
                     <select id="selector-multicredito" onchange="cargarEstadoCuentaCreditoMovil(this.value)" style="width: 100%; padding: 12px; border: 1px solid #f87171; border-radius: 8px; background: white; font-weight: bold; font-size: 13px;"></select>
                 </div>
 
@@ -1333,9 +1336,12 @@ let alertaCongelado = c.estado === 'congelado' ? ' [🧊 CONGELADO]' : '';
                 selectMulti.innerHTML += `<option value="${c.id}">${textoOpcion}</option>`;
             });
                 
-                document.getElementById('recaudacion-espera-msg').style.display = 'none';
-                document.getElementById('panel-recaudacion-activo').style.display = 'none';
-                document.getElementById('contenedor-multicredito').style.display = 'block';
+                const badgeMulti = document.getElementById('contador-multicredito');
+if (badgeMulti) badgeMulti.innerText = `💳 Activos: ${creditosDelCliente.length}`;
+
+document.getElementById('recaudacion-espera-msg').style.display = 'none';
+document.getElementById('panel-recaudacion-activo').style.display = 'none';
+document.getElementById('contenedor-multicredito').style.display = 'block';
             }
         } catch (err) { alert("❌ Error: " + err.message); }
     }

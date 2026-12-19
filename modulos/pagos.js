@@ -238,6 +238,9 @@ const textoOpcion = `CRÉDITO #${c.id} | CRE #${numeroCredito} ${codigosVisuales
 selectMulti.innerHTML += `<option value="${c.id}">${textoOpcion}</option>`;
 });
 
+const badgeMulti = document.getElementById('contador-multicredito');
+if (badgeMulti) badgeMulti.innerText = `💳 Créditos Activos: ${creditosDelCliente.length}`;
+
 document.getElementById('recaudacion-espera-msg').style.display = 'none';
 document.getElementById('panel-recaudacion-activo').style.display = 'none';
 document.getElementById('contenedor-multicredito').style.display = 'block';
