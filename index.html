@@ -108,7 +108,6 @@
     // Bloquear el sistema visualmente al inicio
     document.body.style.overflow = 'hidden';
 
-
 window.iniciarSesionAlpha = async function() {
     const emailInput = document.getElementById('login-email').value.trim();
     const passwordInput = document.getElementById('login-password').value.trim();
@@ -127,6 +126,8 @@ window.iniciarSesionAlpha = async function() {
     btnAutenticar.disabled = true;
     btnAutenticar.style.opacity = "0.7";
 
+    let redirigiendo = false;
+
     try {
         const { data, error } = await window.supabaseClient.auth.signInWithPassword({
             email: emailInput,
@@ -135,19 +136,21 @@ window.iniciarSesionAlpha = async function() {
 
         if (error) throw error;
 
+        const correo = (data.user.email || '').toLowerCase();
+
+        // 📱 MODO CELULAR: NO destapa la PC, mantiene la cortina oscura y salta directo
+        if (correo === "patron1@alpha.com") {
+            redirigiendo = true;
+            btnAutenticar.innerText = "🚀 ABRIENDO APP MÓVIL...";
+            console.log("📱 MODO CELULAR: Redirigiendo al sistema móvil...");
+            window.location.replace("movil.html");
+            return; // 🛑 Freno en seco: jamás muestra el menú de PC
+        }
+
+        // 💻 MODO COMPUTADORA: recién aquí destapa el sistema de escritorio
+        console.log("💻 MODO COMPUTADORA: Diseño normal");
         document.getElementById('pantalla-seguridad').style.display = 'none';
         document.body.style.overflow = 'auto';
-
-        // 👇 AQUÍ ESTÁ EL CAMBIO EXACTO 👇
-        const correo = data.user.email;
-
-        if (correo === "patron@alpha.com") {
-            console.log("💻 MODO COMPUTADORA: Diseño normal");
-            // Aquí se queda en la misma página (index.html)
-        } else if (correo === "patron1@alpha.com") {
-            console.log("📱 MODO CELULAR: Redirigiendo al nuevo sistema móvil...");
-            window.location.href = "movil.html"; /* 🔥 EL SALTO A LA NUEVA PÁGINA 🔥 */
-        }
 
         if (typeof cargarRutaCobroDia === "function") cargarRutaCobroDia();
 
@@ -156,9 +159,11 @@ window.iniciarSesionAlpha = async function() {
         msgError.innerText = "❌ Credenciales incorrectas o error de conexión.";
         msgError.style.display = "block";
     } finally {
-        btnAutenticar.innerText = textoOriginal;
-        btnAutenticar.disabled = false;
-        btnAutenticar.style.opacity = "1";
+        if (!redirigiendo) {
+            btnAutenticar.innerText = textoOriginal;
+            btnAutenticar.disabled = false;
+            btnAutenticar.style.opacity = "1";
+        }
     }
 };
 </script>
