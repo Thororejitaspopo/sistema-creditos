@@ -189,8 +189,8 @@ window.iniciarSesionAlpha = async function() {
                 <button class="btn-menu" onclick="cambiarModulo('cierre')">🔒 Cierre de Caja</button>
 
                 <div class="menu-categoria">👔 Personal y Auditoría</div>
-                <button class="btn-menu" onclick="cambiarModulo('supervisores')">👔 Supervisores</button>
-                <button class="btn-menu" onclick="cambiarModulo('cobradores')">🏍️ Cobradores</button>
+                <button class="btn-menu" onclick="cambiarModulo('supervisores'); cargarModuloSupervisores();">👔 Supervisores</button>
+                <button class="btn-menu" onclick="cambiarModulo('cobradores'); cargarModuloCobradores();">🏍️ Cobradores</button>
                 <button class="btn-menu" onclick="cambiarModulo('reportes')">📋 Reportes Generales</button>
 
                 <!-- NUEVO BOTÓN DE GESTIÓN Y MORA -->
@@ -1483,8 +1483,10 @@ window.iniciarSesionAlpha = async function() {
     <script src="modulos/reportes.js"></script>
     <!-- Conexión del Módulo de tasa base -->
     <script src="modulos_movil/tasa_sync.js?v=1"></script>
-<!-- Central Unificada de Comunicaciones -->
-<script src="modulos/comunicaciones.js?v=1"></script>
+    <!-- Central Unificada de Comunicaciones -->
+    <script src="modulos/comunicaciones.js?v=1"></script>
+    <!-- Módulo de Personal: Supervisores, Cobradores y Traspaso de Cartera -->
+    <script src="modulos/personal.js?v=1"></script>
 
 </body>
 </html>
