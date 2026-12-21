@@ -1,6 +1,66 @@
+// =========================================================================
+// 👥 SISTEMA ALPHA — MÓDULO DE CLIENTES (AISLAMIENTO POR GAVETA DE COBRADOR)
+// =========================================================================
+
+function obtenerSesionClientesAlpha() {
+    return window.sesionAlpha || null;
+}
+
+function esCobradorActivoAlpha() {
+    const sesion = obtenerSesionClientesAlpha();
+    return !!(sesion && sesion.rol === 'cobrador' && sesion.id);
+}
+
+async function obtenerTelefonoComodinClientes() {
+    const numeroGerente = "0939836191";
+    const sesion = obtenerSesionClientesAlpha();
+
+    if (!sesion || sesion.rol !== 'cobrador' || !sesion.id) {
+        return numeroGerente;
+    }
+
+    if (sesion.telefono) {
+        return String(sesion.telefono).trim();
+    }
+
+    try {
+        const { data } = await supabaseClient
+            .from('personal')
+            .select('telefono')
+            .eq('id', sesion.id)
+            .maybeSingle();
+
+        const telCobrador = (data?.telefono || '').trim();
+        sesion.telefono = telCobrador;
+        return telCobrador;
+    } catch (e) {
+        return '';
+    }
+}
+
 async function registrarCliente() {
     // Asegurar que la variable de edición exista de forma segura
     const idEditando = typeof idClienteEditando !== 'undefined' ? idClienteEditando : null;
+    const sesion = obtenerSesionClientesAlpha();
+    const esCobrador = esCobradorActivoAlpha();
+    const nombreOperador = esCobrador
+        ? `${sesion.nombres || ''} ${sesion.apellidos || ''}`.trim()
+        : 'Administrador';
+
+    const clienteEditandoActual = idEditando !== null
+        ? listaClientesGlobal.find(c => c.id === idEditando)
+        : null;
+
+    // Protección extra: un cobrador jamás puede editar un cliente fuera de su ruta
+    if (esCobrador && clienteEditandoActual && clienteEditandoActual.cobrador_id != sesion.id) {
+        alert("🔒 Acceso denegado: este cliente no pertenece a tu ruta.");
+        return;
+    }
+
+    // Gaveta objetivo (NULL = Gerente, ID = Cobrador)
+    const cobradorIdObjetivo = esCobrador
+        ? sesion.id
+        : (clienteEditandoActual ? (clienteEditandoActual.cobrador_id ?? null) : null);
 
     // -------------------------------------------------------------------------
     // 1. CAPTURA DE ELEMENTOS HTML
@@ -81,35 +141,47 @@ async function registrarCliente() {
         return;
     }
 
-    // -------------------------------------------------------------------------
-    // 5. VALIDACIÓN DE DUPLICADOS
-    // -------------------------------------------------------------------------
-    const cedulaExiste = listaClientesGlobal.some(c => c.cedula === cedula && c.id !== idEditando);
-    if (cedulaExiste) {
-        inputCedula.classList.add('campo-error');
-        alert("⛔ Error: Este número de Cédula / RUC ya está registrado con otro cliente.");
-        return;
-    }
-
     if (whatsapp.length !== 10) {
         inputWhatsapp.classList.add('campo-error');
-        alert(`⚠️ Operación Cancelada: El número de WhatsApp es inválido.\n\nDebe tener exactamente 10 dígitos obligatorios.`);
+        alert("⚠️ Operación Cancelada: El número de WhatsApp es inválido.\n\nDebe tener exactamente 10 dígitos obligatorios.");
         return;
     }
 
-    const numeroGerente = "0939836191";
+    // -------------------------------------------------------------------------
+    // 5. VALIDACIÓN DE DUPLICADOS (POR GAVETA INDEPENDIENTE)
+    // -------------------------------------------------------------------------
+    const clientesMismaGaveta = listaClientesGlobal.filter(c =>
+        (c.cobrador_id ?? null) === (cobradorIdObjetivo ?? null) && c.id !== idEditando
+    );
 
-    const whatsappExiste = listaClientesGlobal.some(c => c.whatsapp === whatsapp && c.id !== idEditando && c.whatsapp !== numeroGerente);
+    const cedulaExiste = clientesMismaGaveta.some(c => c.cedula === cedula);
+    if (cedulaExiste) {
+        inputCedula.classList.add('campo-error');
+        alert("⛔ Error: Este número de Cédula / RUC ya está registrado con otro cliente en esta cartera.");
+        return;
+    }
+
+    // Número comodín: 0939836191 para Gerente | Teléfono del Cobrador para cada Cobrador
+    const numeroGerente = "0939836191";
+    const numeroComodin = await obtenerTelefonoComodinClientes();
+
+    const whatsappExiste = clientesMismaGaveta.some(c =>
+        c.whatsapp === whatsapp && (!numeroComodin || c.whatsapp !== numeroComodin)
+    );
     if (whatsappExiste) {
         inputWhatsapp.classList.add('campo-error');
-        alert("⛔ Error: Este número de WhatsApp ya está asignado a otro cliente.");
+        alert(
+            esCobrador
+                ? `⛔ Error: Este número de WhatsApp ya está asignado a otro cliente en tu ruta.\n\n💡 Para clientes de cartilla sin celular, el único número repetible permitido es tu número registrado (${numeroComodin || 'sin número'}).`
+                : "⛔ Error: Este número de WhatsApp ya está asignado a otro cliente."
+        );
         return;
     }
 
-    const correoExiste = listaClientesGlobal.some(c => c.correo && c.correo.toLowerCase() === correo.toLowerCase() && c.id !== idEditando);
+    const correoExiste = clientesMismaGaveta.some(c => c.correo && c.correo.toLowerCase() === correo.toLowerCase());
     if (correo && correoExiste) {
         inputCorreo.classList.add('campo-error');
-        alert("⛔ Error: Este Correo Electrónico ya está registrado con otro cliente.");
+        alert("⛔ Error: Este Correo Electrónico ya está registrado con otro cliente en esta cartera.");
         return;
     }
 
@@ -147,12 +219,9 @@ async function registrarCliente() {
     let urlFotoCliente = null;
     let urlFotoCedula = null;
 
-    if (idEditando !== null) {
-        const clienteExistente = listaClientesGlobal.find(c => c.id === idEditando);
-        if (clienteExistente) {
-            urlFotoCliente = clienteExistente.url_foto_cliente;
-            urlFotoCedula = clienteExistente.url_foto_cedula;
-        }
+    if (clienteEditandoActual) {
+        urlFotoCliente = clienteEditandoActual.url_foto_cliente;
+        urlFotoCedula = clienteEditandoActual.url_foto_cedula;
     }
 
     if (inputFotoCliente && inputFotoCliente.files.length > 0) {
@@ -176,8 +245,12 @@ async function registrarCliente() {
     const datosCliente = {
         nombres, apellidos, cedula, whatsapp, correo, sector, ruta, direccion, referencia,
         tel_referencia, observaciones, nivel, limite_creditos, garante_id, perfil_cobro,
-        fecha_ingreso: idEditando === null ? fechaRegistro : (listaClientesGlobal.find(c => c.id === idEditando)?.fecha_ingreso || fechaRegistro),
-        usuario_registro: 'Administrador', url_foto_cliente: urlFotoCliente, url_foto_cedula: urlFotoCedula
+        fecha_ingreso: idEditando === null ? fechaRegistro : (clienteEditandoActual?.fecha_ingreso || fechaRegistro),
+        usuario_registro: idEditando === null ? nombreOperador : (clienteEditandoActual?.usuario_registro || nombreOperador),
+        cobrador_id: cobradorIdObjetivo,
+        creado_por_id: idEditando === null ? (esCobrador ? sesion.id : null) : (clienteEditandoActual?.creado_por_id ?? null),
+        url_foto_cliente: urlFotoCliente,
+        url_foto_cedula: urlFotoCedula
     };
 
     // -------------------------------------------------------------------------
@@ -190,45 +263,55 @@ async function registrarCliente() {
         const { error } = await supabaseClient.from('clientes').insert([datosCliente]);
 
         if (error) {
-            alert("Error de Registro: " + error.message);
+            if (error.code === '23505') {
+                alert("⚠️ Supabase rechazó el registro porque aún tiene una restricción única global en la tabla clientes (cédula/correo/teléfono).\n\nAvísale al Gerente para ajustar el índice por cobrador en SQL.");
+            } else {
+                alert("Error de Registro: " + error.message);
+            }
         } else {
-            const cobrarAfiliacion = confirm(`💰 COBRO DE AFILIACIÓN\n\n¿Deseas cobrar $1.00 de afiliación por ingresar este cliente al sistema?\n\n🟢 ACEPTAR = Cobrar $1.00\n🔴 CANCELAR = Gratis`);
+            // Solo Gerencia cobra afiliación directo a Caja Matriz (id 1)
+            let cobrarAfiliacion = false;
+            if (!esCobrador) {
+                cobrarAfiliacion = confirm(`💰 COBRO DE AFILIACIÓN\n\n¿Deseas cobrar $1.00 de afiliación por ingresar este cliente al sistema?\n\n🟢 ACEPTAR = Cobrar $1.00\n🔴 CANCELAR = Gratis`);
 
-            if (cobrarAfiliacion) {
-                try {
-                    const { data: cajaData } = await supabaseClient.from('cajas_capital').select('saldo_actual').eq('id', 1).single();
-                    await supabaseClient.from('cajas_capital').update({ saldo_actual: parseFloat(cajaData.saldo_actual) + 1.00 }).eq('id', 1);
+                if (cobrarAfiliacion) {
+                    try {
+                        const { data: cajaData } = await supabaseClient.from('cajas_capital').select('saldo_actual').eq('id', 1).single();
+                        await supabaseClient.from('cajas_capital').update({ saldo_actual: parseFloat(cajaData.saldo_actual) + 1.00 }).eq('id', 1);
 
-                    await supabaseClient.from('historial_capital').insert([{
-                        caja_id: 1, monto: 1.00,
-                        concepto: `🟢 INGRESO: Afiliación nuevo cliente - ${codigoUnico} ${nombreCompleto}`
-                    }]);
+                        await supabaseClient.from('historial_capital').insert([{
+                            caja_id: 1, monto: 1.00,
+                            concepto: `🟢 INGRESO: Afiliación nuevo cliente - ${codigoUnico} ${nombreCompleto}`
+                        }]);
 
-                    if (typeof cargarDatosCapital === 'function') cargarDatosCapital();
-                    if (typeof cargarHistorialCapital === 'function') cargarHistorialCapital();
-                } catch (errorCobro) { console.error("Error contable:", errorCobro); }
+                        if (typeof cargarDatosCapital === 'function') cargarDatosCapital();
+                        if (typeof cargarHistorialCapital === 'function') cargarHistorialCapital();
+                    } catch (errorCobro) { console.error("Error contable:", errorCobro); }
+                }
             }
 
             // 🪟 VENTANA MODERNA DE 4 BOTONES
             const canalElegido = typeof window.elegirCanalComunicacionAlpha === 'function'
                 ? await window.elegirCanalComunicacionAlpha({
                     titulo: `Bienvenida — ${codigoUnico}`,
-                    subtitulo: `👤 ${nombreCompleto}${cobrarAfiliacion ? ' • Afiliación $1.00' : ' • Cortesía'}`,
+                    subtitulo: `👤 ${nombreCompleto}${cobrarAfiliacion ? ' • Afiliación $1.00' : ' • Registro de Ruta'}`,
                     conImagen: false
                 })
                 : 'sms';
 
             if (canalElegido !== 'ninguno') {
                 try {
-                    // 📲 Formato Compacto para SMS
                     const msjBienvenidaSMS = `=== SISTEMA ALPHA ===\n${fechaHoraSMS}\n\n🆔 ${codigoUnico}\n\nHola ${nombreCompleto}, tu registro ha sido exitoso.\n\nA partir de ahora podras acceder a nuestra linea de creditos.\n\nConserva este msj. ¡Gracias!\n🚫 POR FAVOR, NO RESPONDER A ESTE MENSAJE.`;
 
-                    // 💬 Formato Ejecutivo para WhatsApp
-                    const notaAfilWA = cobrarAfiliacion
-                        ? `\n💰 *Afiliación:* $1.00 (Cancelado)`
-                        : `\n🎁 *Afiliación:* Cortesía sin costo`;
+                    const notaAfilWA = !esCobrador
+                        ? (cobrarAfiliacion ? `\n💰 *Afiliación:* $1.00 (Cancelado)` : `\n🎁 *Afiliación:* Cortesía sin costo`)
+                        : `\n🏍️ *Gestor Asignado:* ${nombreOperador}`;
 
                     const msjBienvenidaWA = `🏛️ *SISTEMA ALPHA — BIENVENIDO*\n📅 _${fechaHoraSMS}_\n━━━━━━━━━━━━━━━━━━━━\n🆔 *Código Cliente:* \`${codigoUnico}\`\n👤 *Titular:* ${nombreCompleto}\n\n🎉 *¡REGISTRO EXITOSO!*\nLe damos la más cordial bienvenida. Su ficha ya está activa y a partir de ahora puede acceder a nuestra línea de créditos.\n\n⭐ *Categoría:* ${nivel}\n🔢 *Cupo Activo:* Hasta ${limite_creditos} crédito(s)${notaAfilWA}\n━━━━━━━━━━━━━━━━━━━━\n📌 _Conserve su código de cliente para futuras gestiones._\n🙏 ¡Gracias por su confianza!\n\n🚫 _Mensaje automático — Por favor no responder._`;
+
+                    const etiquetaCopia = esCobrador
+                        ? `[COPIA NUEVO - ${nombreOperador}] ${codigoUnico}`
+                        : `[COPIA NUEVO] ${codigoUnico}`;
 
                     if (typeof window.enviarComunicacionAlpha === 'function') {
                         await window.enviarComunicacionAlpha({
@@ -238,12 +321,12 @@ async function registrarCliente() {
                             mensajeSMS: msjBienvenidaSMS,
                             mensajeWA: msjBienvenidaWA,
                             copiaGerenteSMS: true,
-                            etiquetaCopiaGerente: `[COPIA NUEVO] ${codigoUnico}`
+                            etiquetaCopiaGerente: etiquetaCopia
                         });
                     } else if (typeof enviarSMSAutomatico === 'function') {
                         await enviarSMSAutomatico(whatsapp, msjBienvenidaSMS);
                         if (whatsapp !== numeroGerente) {
-                            await enviarSMSAutomatico(numeroGerente, `[COPIA NUEVO] ${codigoUnico}\n\n${msjBienvenidaSMS}`);
+                            await enviarSMSAutomatico(numeroGerente, `${etiquetaCopia}\n\n${msjBienvenidaSMS}`);
                         }
                     }
                 } catch (errorEnvio) { console.error("Error envío bienvenida:", errorEnvio); }
@@ -251,11 +334,11 @@ async function registrarCliente() {
                 window.mostrarToastAlpha(
                     cobrarAfiliacion
                         ? `✅ ${codigoUnico} guardado y $1.00 cobrado.`
-                        : `✅ ${codigoUnico} guardado (Gratis).`,
+                        : `✅ ${codigoUnico} guardado correctamente.`,
                     'ok'
                 );
             } else {
-                alert(cobrarAfiliacion ? `✅ ¡${codigoUnico} guardado y $1.00 cobrado!` : `✅ ¡${codigoUnico} guardado (Gratis)!`);
+                alert(cobrarAfiliacion ? `✅ ¡${codigoUnico} guardado y $1.00 cobrado!` : `✅ ¡${codigoUnico} guardado correctamente!`);
             }
 
             if (typeof limpiarFormularioClientes === 'function') limpiarFormularioClientes();
@@ -269,45 +352,54 @@ async function registrarCliente() {
         const { error } = await supabaseClient.from('clientes').update(datosCliente).eq('id', idEditando);
 
         if (error) {
-            alert("Error al actualizar: " + error.message);
+            if (error.code === '23505') {
+                alert("⚠️ Supabase rechazó la actualización por una restricción única global en la tabla clientes.");
+            } else {
+                alert("Error al actualizar: " + error.message);
+            }
         } else {
-            const cobrarEdicion = confirm(`💰 COBRO POR ACTUALIZACIÓN\n\n¿Deseas cobrar $0.50 por actualizar los datos de este cliente?\n\n🟢 ACEPTAR = Cobrar $0.50\n🔴 CANCELAR = Gratis`);
+            let cobrarEdicion = false;
+            if (!esCobrador) {
+                cobrarEdicion = confirm(`💰 COBRO POR ACTUALIZACIÓN\n\n¿Deseas cobrar $0.50 por actualizar los datos de este cliente?\n\n🟢 ACEPTAR = Cobrar $0.50\n🔴 CANCELAR = Gratis`);
 
-            if (cobrarEdicion) {
-                try {
-                    const { data: cajaData } = await supabaseClient.from('cajas_capital').select('saldo_actual').eq('id', 1).single();
-                    await supabaseClient.from('cajas_capital').update({ saldo_actual: parseFloat(cajaData.saldo_actual) + 0.50 }).eq('id', 1);
+                if (cobrarEdicion) {
+                    try {
+                        const { data: cajaData } = await supabaseClient.from('cajas_capital').select('saldo_actual').eq('id', 1).single();
+                        await supabaseClient.from('cajas_capital').update({ saldo_actual: parseFloat(cajaData.saldo_actual) + 0.50 }).eq('id', 1);
 
-                    await supabaseClient.from('historial_capital').insert([{
-                        caja_id: 1, monto: 0.50,
-                        concepto: `🟢 INGRESO: Actualización de datos - ${codigoUnico} ${nombreCompleto}`
-                    }]);
+                        await supabaseClient.from('historial_capital').insert([{
+                            caja_id: 1, monto: 0.50,
+                            concepto: `🟢 INGRESO: Actualización de datos - ${codigoUnico} ${nombreCompleto}`
+                        }]);
 
-                    if (typeof cargarDatosCapital === 'function') cargarDatosCapital();
-                    if (typeof cargarHistorialCapital === 'function') cargarHistorialCapital();
-                } catch (errorCobro) { console.error("Error contable:", errorCobro); }
+                        if (typeof cargarDatosCapital === 'function') cargarDatosCapital();
+                        if (typeof cargarHistorialCapital === 'function') cargarHistorialCapital();
+                    } catch (errorCobro) { console.error("Error contable:", errorCobro); }
+                }
             }
 
             // 🪟 VENTANA MODERNA DE 4 BOTONES
             const canalElegido = typeof window.elegirCanalComunicacionAlpha === 'function'
                 ? await window.elegirCanalComunicacionAlpha({
                     titulo: `Actualización de Datos — ${codigoUnico}`,
-                    subtitulo: `👤 ${nombreCompleto}${cobrarEdicion ? ' • Gestión $0.50' : ' • Cortesía'}`,
+                    subtitulo: `👤 ${nombreCompleto}${cobrarEdicion ? ' • Gestión $0.50' : ' • Actualización'}`,
                     conImagen: false
                 })
                 : 'sms';
 
             if (canalElegido !== 'ninguno') {
                 try {
-                    // 📲 Formato Compacto para SMS
                     const msjActualizacionSMS = `=== SISTEMA ALPHA ===\n${fechaHoraSMS}\n\n🆔 ${codigoUnico}\n\nHola ${nombreCompleto}, tus datos han sido actualizados exitosamente en nuestro sistema.\n\nConserva este msj. ¡Gracias!\n🚫 POR FAVOR, NO RESPONDER A ESTE MENSAJE.`;
 
-                    // 💬 Formato Ejecutivo para WhatsApp
-                    const notaCostoWA = cobrarEdicion
-                        ? `\n💰 *Cargo por gestión:* $0.50 (Cancelado)`
-                        : `\n🎁 *Actualización:* Sin costo`;
+                    const notaCostoWA = !esCobrador
+                        ? (cobrarEdicion ? `\n💰 *Cargo por gestión:* $0.50 (Cancelado)` : `\n🎁 *Actualización:* Sin costo`)
+                        : `\n🏍️ *Actualizado por:* ${nombreOperador}`;
 
                     const msjActualizacionWA = `🏛️ *SISTEMA ALPHA — ACTUALIZACIÓN DE FICHA*\n📅 _${fechaHoraSMS}_\n━━━━━━━━━━━━━━━━━━━━\n🆔 *Código Cliente:* \`${codigoUnico}\`\n👤 *Titular:* ${nombreCompleto}\n\n✏️ *DATOS ACTUALIZADOS EXITOSAMENTE*\nLe confirmamos que la información de su perfil ha sido renovada correctamente en nuestra base de datos.\n\n📍 *Sector / Ruta:* ${sector} (${ruta})\n⭐ *Categoría:* ${nivel}${notaCostoWA}\n━━━━━━━━━━━━━━━━━━━━\n🛡️ _Su cuenta y documentación se mantienen al día._\n🙏 ¡Gracias por su confianza!\n\n🚫 _Mensaje automático — Por favor no responder._`;
+
+                    const etiquetaCopia = esCobrador
+                        ? `[COPIA EDICIÓN - ${nombreOperador}] ${codigoUnico}`
+                        : `[COPIA EDICIÓN] ${codigoUnico}`;
 
                     if (typeof window.enviarComunicacionAlpha === 'function') {
                         await window.enviarComunicacionAlpha({
@@ -317,12 +409,12 @@ async function registrarCliente() {
                             mensajeSMS: msjActualizacionSMS,
                             mensajeWA: msjActualizacionWA,
                             copiaGerenteSMS: true,
-                            etiquetaCopiaGerente: `[COPIA EDICIÓN] ${codigoUnico}`
+                            etiquetaCopiaGerente: etiquetaCopia
                         });
                     } else if (typeof enviarSMSAutomatico === 'function') {
                         await enviarSMSAutomatico(whatsapp, msjActualizacionSMS);
                         if (whatsapp !== numeroGerente) {
-                            await enviarSMSAutomatico(numeroGerente, `[COPIA EDICIÓN] ${codigoUnico}\n\n${msjActualizacionSMS}`);
+                            await enviarSMSAutomatico(numeroGerente, `${etiquetaCopia}\n\n${msjActualizacionSMS}`);
                         }
                     }
                 } catch (errorEnvio) { console.error("Error envío actualización:", errorEnvio); }
@@ -330,11 +422,11 @@ async function registrarCliente() {
                 window.mostrarToastAlpha(
                     cobrarEdicion
                         ? `✅ Datos de ${codigoUnico} actualizados y $0.50 cobrados.`
-                        : `✅ Datos de ${codigoUnico} actualizados (Gratis).`,
+                        : `✅ Datos de ${codigoUnico} actualizados correctamente.`,
                     'ok'
                 );
             } else {
-                alert(cobrarEdicion ? `✅ ¡Datos de ${codigoUnico} actualizados y $0.50 cobrados!` : `✅ ¡Datos de ${codigoUnico} actualizados (Gratis)!`);
+                alert(cobrarEdicion ? `✅ ¡Datos de ${codigoUnico} actualizados y $0.50 cobrados!` : `✅ ¡Datos de ${codigoUnico} actualizados correctamente!`);
             }
 
             if (typeof limpiarFormularioClientes === 'function') limpiarFormularioClientes();
@@ -344,126 +436,103 @@ async function registrarCliente() {
 }
 
 /* ==========================================================================
-   4. LOGÍSTICA ADMINISTRATIVA: FUNCIONES DE LA BASE DE DATOS (CON FILTRO DE ARCHIVADOS)
+4. LOGÍSTICA ADMINISTRATIVA: FUNCIONES DE LA BASE DE DATOS (CON AISLAMIENTO POR ROL)
    ========================================================================== */
 
-/**
- * Consulta la base de datos remota para bajar la lista de clientes activos.
- */
 async function cargarClientes() {
-    // Captura el contenedor donde se listan las tarjetas de clientes
     const contenedor = document.getElementById('lista-clientes');
-    // Inyecta un texto temporal de carga para avisar al usuario que el sistema está trabajando
-    contenedor.innerHTML = '<p style="text-align:center; color:#64748b; font-size:13px;">Cargando base de datos...</p>';
+    if (contenedor) {
+        contenedor.innerHTML = '<p style="text-align:center; color:#64748b; font-size:13px;">Cargando base de datos...</p>';
+    }
 
-    // =====================================================================
-    // 🌟 NUEVO: EL FILTRO INTELIGENTE (.neq('estado', 'inactivo'))
-    // Le decimos a Supabase: "Tráeme todos, MENOS los inactivos/archivados"
-    // =====================================================================
-    const { data: clientes, error } = await supabaseClient
+    const sesion = obtenerSesionClientesAlpha();
+    const esCobrador = esCobradorActivoAlpha();
+
+    let consulta = supabaseClient
         .from('clientes')
         .select('*')
-        .neq('estado', 'inactivo') 
+        .neq('estado', 'inactivo')
         .order('id', { ascending: false });
 
-    // Verifica si la conexión con la nube falló para reportar el error en pantalla
+    // 🔒 AISLAMIENTO ESTRICTO: El cobrador SOLO descarga su propia gaveta
+    if (esCobrador) {
+        consulta = consulta.eq('cobrador_id', sesion.id);
+    }
+
+    const { data: clientes, error } = await consulta;
+
     if (error) {
-        // Pinta el mensaje de error con letras rojas de peligro
-        contenedor.innerHTML = `<p style="text-align:center; color:red; font-size:13px;">Error: ${error.message}</p>`;
-        // Detiene por completo la función para evitar colapsar el sistema
+        if (contenedor) {
+            contenedor.innerHTML = `<p style="text-align:center; color:red; font-size:13px;">Error: ${error.message}</p>`;
+        }
         return;
     }
 
-    // Guarda los clientes descargados en la memoria global del sistema
-    listaClientesGlobal = clientes;
-    
-    // Ejecuta las dos inyecciones dinámicas en tu pantalla mandando los datos descargados
-    renderizarLista(clientes);
-    // Actualiza la lista desplegable de garantes disponibles
-    actualizarComboGarantes(clientes);
+    listaClientesGlobal = clientes || [];
+    paginaActual = 1;
+
+    renderizarLista(listaClientesGlobal);
+    actualizarComboGarantes(listaClientesGlobal);
 }
 
-/**
- * Agarra la lista de clientes en caché y fabrica las opciones del combo box "cli-garante".
- */
 function actualizarComboGarantes(clientes) {
-    // Enlaza el elemento Select del formulario destinado a los garantes
     const combo = document.getElementById('cli-garante');
-    
-    // Mantiene por defecto siempre limpia la opción base
+    if (!combo) return;
+
     combo.innerHTML = '<option value="">🚫 Sin Garante / Cliente Directo</option>';
-    
-    // Mapea los clientes registrados para cargarlos como garantes disponibles
+
     clientes.forEach(cliente => {
-        // Crea una etiqueta de opción HTML vacía en la memoria del navegador
         const option = document.createElement('option');
-        // Asigna el ID numérico real del cliente como valor interno del elemento
-        option.value = cliente.id; 
-        // Genera el texto visible combinando el nombre, apellido y cédula del garante
+        option.value = cliente.id;
         option.text = `👤 ${cliente.nombres.toUpperCase()} ${cliente.apellidos.toUpperCase()} (C.I: ${cliente.cedula})`;
-        // Agrega la opción terminada dentro del elemento Select del formulario
         combo.appendChild(option);
     });
 }
 
-/**
- * Convierte el array de clientes en bloques visuales de tarjetas con paginación de 10 en 10.
- */
-/**
- * Convierte el array de clientes en bloques visuales de tarjetas con paginación de 10 en 10.
- */
 function renderizarLista(clientes) {
-    // Captura el panel donde se van a colgar las tarjetas físicas de los clientes
     const contenedor = document.getElementById('lista-clientes');
-    // Captura el contenedor del pie de página que fabricamos en tu HTML para poner los números
     const contenedorPaginacion = document.getElementById('paginacion-clientes');
-    
-    // Limpia las tarjetas de la página anterior para no duplicar datos viejos
+    if (!contenedor) return;
+
     contenedor.innerHTML = '';
-    
-    // Limpia los botones numéricos viejos para recalcular la numeración según el filtro actual
     if (contenedorPaginacion) {
         contenedorPaginacion.innerHTML = '';
     }
 
-    // Revisa si el arreglo llegó vacío (ya sea de Supabase o porque el buscador no halló nada)
+    const esCobrador = esCobradorActivoAlpha();
+
     if (clientes.length === 0) {
-        // Escribe un aviso sutil indicando la ausencia de registros
-        contenedor.innerHTML = '<p style="text-align:center; color:#64748b; font-size:13px; margin-top:10px;">No hay clientes en el sistema.</p>';
-        // Detiene la función inmediatamente para evitar cálculos innecesarios
+        contenedor.innerHTML = esCobrador
+            ? '<p style="text-align:center; color:#64748b; font-size:13px; margin-top:20px; padding:18px; background:#f8fafc; border:1px dashed #cbd5e1; border-radius:8px;">🏍️ Todavía no tienes clientes registrados en tu ruta.<br><small>Usa el formulario de la izquierda para ingresar tu primer cliente.</small></p>'
+            : '<p style="text-align:center; color:#64748b; font-size:13px; margin-top:10px;">No hay clientes en el sistema.</p>';
         return;
     }
 
-    // Calcula el casillero exacto donde inicia el corte para la página actual
     const indiceInicio = (paginaActual - 1) * clientesPorPagina;
-    // Calcula el punto final exacto donde la tejera del código debe cortar la lista
     const indiceFin = indiceInicio + clientesPorPagina;
-    // Corta el pastel de datos para extraer únicamente el lote de 10 clientes de esta hoja
     const clientesDeLaPagina = clientes.slice(indiceInicio, indiceFin);
 
-    // Arranca el ciclo principal usando únicamente los 10 clientes recortados para esta pantalla
     clientesDeLaPagina.forEach(cliente => {
-        // Genera el código visual con ceros a la izquierda tomando como base el ID real de Supabase
         const codigoSecuencial = 'CLI-' + String(cliente.id).padStart(6, '0');
-        // Extrae la inicial del nombre y del apellido para fabricar el avatar circular
         const iniciales = ((cliente.nombres[0] || '') + (cliente.apellidos[0] || '')).toUpperCase();
-        
-        // Inicializa la variable de color con el azul básico por defecto
-        let colorNivel = '#0369a1';
-        // Si la categoría contiene la palabra 'Oro', cambia el color al verde de éxito
-        if(cliente.nivel.includes('Oro')) colorNivel = 'var(--verde-exito)';
-        // Si contiene la palabra 'Plata', le asigna un color gris corporativo elegante
-        if(cliente.nivel.includes('Plata')) colorNivel = '#475569';
-        // Si contiene la palabra 'Platino', absorbe el color azul premium del sistema
-        if(cliente.nivel.includes('Platino')) colorNivel = 'var(--azul-premium)';
-        // Si contiene la palabra 'Diamante', le inyecta un color morado de alto estatus
-        if(cliente.nivel.includes('Diamante')) colorNivel = '#7c3aed';
 
-        // Fabrica un bloque DIV completamente nuevo en la memoria del navegador
+        let colorNivel = '#0369a1';
+        if (cliente.nivel && cliente.nivel.includes('Oro')) colorNivel = 'var(--verde-exito)';
+        if (cliente.nivel && cliente.nivel.includes('Plata')) colorNivel = '#475569';
+        if (cliente.nivel && cliente.nivel.includes('Platino')) colorNivel = 'var(--azul-premium)';
+        if (cliente.nivel && cliente.nivel.includes('Diamante')) colorNivel = '#7c3aed';
+
+        // Etiqueta visible solo para Gerencia cuando el cliente pertenece a un cobrador
+        const badgeDueno = (!esCobrador && cliente.cobrador_id)
+            ? `<span style="display:inline-block; margin-top:3px; background:#dcfce7; color:#15803d; padding:2px 8px; border-radius:10px; font-size:10px; font-weight:800;">🏍️ Ruta: ${cliente.usuario_registro || 'Cobrador #' + cliente.cobrador_id}</span>`
+            : '';
+
+        const btnEliminarHtml = esCobrador
+            ? ''
+            : `<button class="btn-accion btn-elim" title="Eliminar de Raíz" onclick="eliminarCliente(${cliente.id})">🗑️</button>`;
+
         const tarjeta = document.createElement('div');
-        // Le inyecta la clase CSS obligatoria para heredar el diseño de tarjeta flotante
         tarjeta.className = 'tarjeta-cliente';
-        // Maqueta la estructura interna combinando el avatar, los datos y los botones de control
         tarjeta.innerHTML = `
             <div class="info-perfil">
                 <div class="avatar-letra">${iniciales}</div>
@@ -471,74 +540,53 @@ function renderizarLista(clientes) {
                     <h4><span>${codigoSecuencial}</span> - ${cliente.nombres.toUpperCase()} ${cliente.apellidos.toUpperCase()}</h4>
                     <p>C.I: ${cliente.cedula} | ${cliente.ruta}</p>
                     <p style="color: ${colorNivel}; font-weight: 600; font-size: 11px;">${cliente.nivel}</p>
+                    ${badgeDueno}
                 </div>
             </div>
             <div class="acciones-cliente">
                 <button class="btn-accion btn-ver" title="Ver Historial" onclick="verCliente(${cliente.id})">👁️</button>
                 <button class="btn-accion btn-edit" title="Editar Datos del Cliente" onclick="prepararEdicion(${cliente.id})">✏️</button>
-                
                 <button class="btn-accion btn-credito" title="Crear Crédito" onclick="redirigirACrearCredito(${cliente.id})">💳</button>
-                
-                <button class="btn-accion btn-elim" title="Eliminar de Raíz" onclick="eliminarCliente(${cliente.id})">🗑️</button>
+                ${btnEliminarHtml}
             </div>
         `;
-        // Cuelga la tarjeta terminada y estructurada dentro del contenedor visible de tu interfaz
         contenedor.appendChild(tarjeta);
     });
 
-    // Calcula cuántas páginas físicas existen dividiendo el total para 10
     const totalPaginas = Math.ceil(clientes.length / clientesPorPagina);
-    // Inicia un ciclo que correrá desde la página 1 hasta llegar al total calculado
     for (let i = 1; i <= totalPaginas; i++) {
-        // Crea un elemento de tipo botón HTML dinámicamente en memoria
         const boton = document.createElement('button');
-        // Le añade la clase CSS para que absorba los estilos del archivo styles.css
         boton.className = 'btn-pagina';
-        // Coloca el número del conteo actual como texto visible del botón (1, 2, 3...)
         boton.innerText = i;
 
-        // Evalúa si el botón que se está construyendo es igual a la página que mira el usuario
         if (i === paginaActual) {
-            // Si coincide, le incrusta la clase 'active' para pintarlo de azul corporativo
             boton.classList.add('active');
         }
 
-        // Configura el oído interactivo (Click) para responder inmediatamente al presionarlo
         boton.onclick = function () {
-            // Actualiza la variable de control global con el número de página seleccionado
             paginaActual = i;
-            // Vuelve a llamar a esta función pasando la misma lista original para actualizar la vista
             renderizarLista(clientes);
         };
 
-        // Verifica si el contenedor inferior existe antes de colgar el botón numérico listo
         if (contenedorPaginacion) {
             contenedorPaginacion.appendChild(boton);
         }
     }
 }
 
-
-
 // =========================================================================
 // BLOCK 30: ATAJO HACIA MÓDULO CRÉDITO (CONEXIÓN INTEGRADA)
 // =========================================================================
 function redirigirACrearCredito(clienteId) {
-    // 1. Guardamos el ID en memoria para que el formulario de crédito lo capture
     localStorage.setItem('cliente_para_credito_id', clienteId);
 
-    // 2. Usamos su función nativa 'cambiarModulo' para activar el DIV correspondiente
-    // Según su HTML, el ID del contenedor es 'mod-creditos'
     if (typeof cambiarModulo === 'function') {
-        cambiarModulo('creditos'); 
-        
-        // 3. Opcional: Si su función 'cambiarModulo' no selecciona automáticamente el cliente en el select,
-        // forzamos la carga del select después de un pequeño retraso
+        cambiarModulo('creditos');
+
         setTimeout(() => {
             const selectCliente = document.getElementById('cred-cliente-id');
             if (selectCliente) {
                 selectCliente.value = clienteId;
-                // Si tiene una función de cálculo, la llamamos para que se activen los valores
                 if (typeof calcularProyeccionCredito === 'function') {
                     calcularProyeccionCredito();
                 }
@@ -548,30 +596,28 @@ function redirigirACrearCredito(clienteId) {
         console.error("La función cambiarModulo no está definida.");
     }
 }
-// ... (El resto de tus funciones de edición, registro y eliminación se mantienen intactas)
 
-/**
- * Captura al cliente seleccionado por ID y rellena todos los inputs de tu formulario para editarlo.
- */
 function prepararEdicion(id) {
-    // Busca dentro de la memoria global al cliente que coincida exactamente con la ID seleccionada
     const cliente = listaClientesGlobal.find(c => c.id === id);
-    // Si por algún motivo extraño no encuentra al cliente, cancela el proceso de inmediato
     if (!cliente) return;
 
-    // Coloca el ID del cliente en el centinela para avisar que entramos en modo Edición
+    if (esCobradorActivoAlpha() && cliente.cobrador_id != window.sesionAlpha.id) {
+        alert("🔒 No tienes permiso para editar este cliente.");
+        return;
+    }
+
     idClienteEditando = id;
 
-    // Rellena cada uno de los inputs del formulario con la información guardada en Supabase
     document.getElementById('cli-id-auto').value = 'EDITANDO';
     document.getElementById('cli-nombres').value = cliente.nombres;
     document.getElementById('cli-apellidos').value = cliente.apellidos;
     document.getElementById('cli-cedula').value = cliente.cedula;
     document.getElementById('cli-whatsapp').value = cliente.whatsapp;
     document.getElementById('cli-correo').value = cliente.correo || '';
-    
-    // Muestra al garante que ya tenía asignado (si no tenía, vuelve a "Sin garante")
     document.getElementById('cli-garante').value = cliente.garante_id || '';
+
+    const selMora = document.getElementById('cli-perfil-mora');
+    if (selMora && cliente.perfil_cobro) selMora.value = cliente.perfil_cobro;
 
     document.getElementById('cli-sector').value = cliente.sector;
     document.getElementById('cli-ruta').value = cliente.ruta;
@@ -582,20 +628,13 @@ function prepararEdicion(id) {
     document.getElementById('cli-nivel').value = cliente.nivel;
     document.getElementById('cli-limite').value = cliente.limite_creditos;
 
-    // Captura el botón principal de guardar del formulario de la izquierda
     const btn = document.querySelector('.btn-guardar');
-    // Modifica su texto para alertar que los cambios actualizarán un registro existente
     btn.innerText = "💾 ACTUALIZAR DATOS ALPHA";
-    // Cambia el fondo azul estándar por un color naranja degradado de advertencia comercial
     btn.style.background = "linear-gradient(135deg, var(--naranja-recargo) 0%, #c2410c 100%)";
 
-    // Realiza un desplazamiento suave automático de la pantalla directo hacia el formulario
     document.querySelector('.seccion-formulario').scrollIntoView({ behavior: 'smooth' });
 }
 
-/**
- * Recopila los inputs y decide si guarda un nuevo registro o actualiza uno existente en Supabase.
- */
 // =========================================================================
 // DETECTORES DE ENTRADA: Quitan el color rojo en vivo apenas el usuario escribe
 // =========================================================================
@@ -604,52 +643,47 @@ document.getElementById('cli-apellidos').addEventListener('input', (e) => e.targ
 document.getElementById('cli-cedula').addEventListener('input', (e) => e.target.classList.remove('campo-error'));
 document.getElementById('cli-whatsapp').addEventListener('input', (e) => e.target.classList.remove('campo-error'));
 document.getElementById('cli-correo').addEventListener('input', (e) => e.target.classList.remove('campo-error'));
-if(document.getElementById('cli-sector')) {
+if (document.getElementById('cli-sector')) {
     document.getElementById('cli-sector').addEventListener('change', (e) => e.target.classList.remove('campo-error'));
 }
-if(document.getElementById('cli-ruta')) {
+if (document.getElementById('cli-ruta')) {
     document.getElementById('cli-ruta').addEventListener('change', (e) => e.target.classList.remove('campo-error'));
 }
 
-
-
-/**
- * Devuelve el formulario de la izquierda a sus valores limpios vacíos de fábrica.
- */
 function limpiarFormularioClientes() {
-    // Resetea el centinela regresándolo al valor null de registro nuevo
     idClienteEditando = null;
 
-    // Borra minuciosamente los textos internos de cada input del formulario
     document.getElementById('cli-id-auto').value = 'AUTO';
     document.getElementById('cli-nombres').value = '';
     document.getElementById('cli-apellidos').value = '';
     document.getElementById('cli-cedula').value = '';
     document.getElementById('cli-whatsapp').value = '';
     document.getElementById('cli-correo').value = '';
-    document.getElementById('cli-garante').value = ''; 
-    document.getElementById('cli-sector').value = ''; 
-    document.getElementById('cli-ruta').value = ''; 
+    document.getElementById('cli-garante').value = '';
+    document.getElementById('cli-sector').value = '';
+    document.getElementById('cli-ruta').value = '';
     document.getElementById('cli-direccion').value = '';
     document.getElementById('cli-referencia').value = '';
     document.getElementById('cli-tel-referencia').value = '';
     document.getElementById('cli-observaciones').value = '';
-    document.getElementById('cli-nivel').value = 'Bronce'; 
+    document.getElementById('cli-nivel').value = '🥉 Bronce(Nuevo)';
     document.getElementById('cli-limite').value = '2';
 
-    // Captura el botón de guardar para restablecer su estética original azul
+    const selMora = document.getElementById('cli-perfil-mora');
+    if (selMora) selMora.value = 'Normal';
+
     const btn = document.querySelector('.btn-guardar');
-    // Le devuelve su texto corporativo inicial de registro
     btn.innerText = "💾 REGISTRAR CLIENTE ALPHA";
-    // Le vuelve a inyectar el degradado azul rey estándar del sistema
     btn.style.background = "linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%)";
 }
-/**
- * ELIMINACIÓN INTELIGENTE: Borra de raíz si no hay historial, archiva si hay créditos.
- */
+
 async function eliminarCliente(id) {
+    if (esCobradorActivoAlpha()) {
+        alert("🔒 Solo Gerencia tiene permiso para eliminar o archivar clientes.");
+        return;
+    }
+
     try {
-        // 1. ESCANEO RÁPIDO: Verificamos si tiene créditos (vivos o muertos)
         const { data: creditos, error: errCreditos } = await supabaseClient
             .from('creditos')
             .select('id')
@@ -660,10 +694,8 @@ async function eliminarCliente(id) {
             return;
         }
 
-        // 2. RUTA A: CLIENTE SIN HISTORIAL (Cero créditos) -> BORRADO DEFINITIVO
         if (creditos.length === 0) {
             if (confirm("🗑️ Este cliente NO tiene historial de créditos ni deudas.\n\n¿Seguro que deseas ELIMINARLO permanentemente del sistema?")) {
-                
                 const { error } = await supabaseClient
                     .from('clientes')
                     .delete()
@@ -674,16 +706,12 @@ async function eliminarCliente(id) {
                 if (typeof idClienteEditando !== 'undefined' && idClienteEditando === id) {
                     limpiarFormularioClientes();
                 }
-                
+
                 alert("✅ Cliente eliminado definitivamente (Sin impacto contable).");
-                cargarClientes(); 
+                cargarClientes();
             }
-        } 
-        // 3. RUTA B: CLIENTE CON HISTORIAL -> ARCHIVADO LÓGICO
-        else {
+        } else {
             if (confirm(`📂 Este cliente tiene ${creditos.length} crédito(s) en su historial.\n\nPara proteger los cuadres de tu caja matriz, no se puede destruir su registro.\n\n¿Deseas ARCHIVARLO (Inactivarlo) para que desaparezca de tu lista principal?`)) {
-                
-                // Actualizamos el estado a 'inactivo' en lugar de borrar la fila
                 const { error } = await supabaseClient
                     .from('clientes')
                     .update({ estado: 'inactivo' })
@@ -694,9 +722,9 @@ async function eliminarCliente(id) {
                 if (typeof idClienteEditando !== 'undefined' && idClienteEditando === id) {
                     limpiarFormularioClientes();
                 }
-                
+
                 alert("✅ Cliente archivado exitosamente. Tu contabilidad está a salvo.");
-                cargarClientes(); 
+                cargarClientes();
             }
         }
     } catch (error) {
@@ -705,68 +733,48 @@ async function eliminarCliente(id) {
     }
 }
 
-
-
-/**
- * Filtra en vivo la lista interna según texto tipeado en el buscador.
- */
 function filtrarClientes() {
-    // Captura las letras escritas en el input del buscador convirtiéndolas a minúsculas
     const texto = document.getElementById('input-buscar-cliente').value.toLowerCase();
-    
-    // Filtra la caché local comparando nombres, apellidos o la cédula con el término escrito
-    const filtrados = listaClientesGlobal.filter(c => 
-        c.nombres.toLowerCase().includes(texto) || 
-        c.apellidos.toLowerCase().includes(texto) || 
+
+    const filtrados = listaClientesGlobal.filter(c =>
+        c.nombres.toLowerCase().includes(texto) ||
+        c.apellidos.toLowerCase().includes(texto) ||
         c.cedula.includes(texto)
     );
-    
-    // Obliga al sistema a regresar a la página 1 para evitar desborde visual en los filtros
+
     paginaActual = 1;
-    
-    // Envía la sublista filtrada a renderizarse con la matemática de paginación activa
     renderizarLista(filtrados);
 }
 
 function verCliente(id) {
-    // Rastrea en la caché al cliente seleccionado por medio de su identificador único
     const cliente = listaClientesGlobal.find(c => c.id === id);
-    // Cancela la operación de inmediato si la coincidencia no existe en memoria
     if (!cliente) return;
 
-    // Establece el texto por defecto para clientes directos sin obligaciones de garantía
     let nombreGarante = "🚫 Sin Garante / Cliente Directo";
-    // Valida si la fila del cliente cuenta con una ID de garante vinculada en Supabase
     if (cliente.garante_id) {
-        // Busca al garante dentro de nuestra misma lista global para obtener su identidad
         const garante = listaClientesGlobal.find(c => c.id === cliente.garante_id);
-        // Si el garante fue localizado con éxito en el arreglo local
         if (garante) {
-            // Reescribe la variable dándole el formato visual de usuario con nombres y cédula
             nombreGarante = `👤 ${garante.nombres.toUpperCase()} ${garante.apellidos.toUpperCase()} (C.I: ${garante.cedula})`;
         }
     }
 
-    // Calcula el número de folio secuencial con ceros de empaque para el modal informativo
     const codigoSecuencial = 'CLI-' + String(cliente.id).padStart(6, '0');
-    
-    // --- SOLUCIÓN DE BLOQUEO: Forzamos scroll interno y tamaño máximo en el contenedor ---
+
     const cuerpo = document.getElementById('modal-cuerpo-detalles');
     if (cuerpo) {
-        cuerpo.style.maxHeight = "70vh"; // Limita el alto al 70% de la pantalla para que no tape los botones
-        cuerpo.style.overflowY = "auto"; // Activa la barra de desplazamiento vertical si el contenido es largo
-        cuerpo.style.paddingRight = "10px"; // Evita que el scroll tape el texto
+        cuerpo.style.maxHeight = "70vh";
+        cuerpo.style.overflowY = "auto";
+        cuerpo.style.paddingRight = "10px";
     }
-    
-    // --- AJUSTE DE IMÁGENES CONTROLADAS (MÁXIMO 100PX / 140PX) ---
-    const HTMLFotoCliente = cliente.url_foto_cliente 
+
+    const HTMLFotoCliente = cliente.url_foto_cliente
         ? `<div class="detalle-foto-contenedor" style="text-align: center; margin-bottom: 15px;">
              <p style="font-weight: 500; margin-bottom: 5px; color: var(--azul-premium); font-size: 14px;">📸 Foto del Cliente:</p>
              <img src="${cliente.url_foto_cliente}" alt="Foto Perfil" style="width: 100px; height: 100px; border-radius: 50%; border: 3px solid var(--azul-premium); object-fit: cover; box-shadow: 0 4px 6px rgba(0,0,0,0.1);">
            </div>`
         : `<div class="detalle-fila"><span class="detalle-label">📸 Foto Perfil:</span><span class="detalle-valor" style="font-style: italic; color:#94a3b8;">No cargada en sistema</span></div>`;
 
-    const HTMLFotoCedula = cliente.url_foto_cedula 
+    const HTMLFotoCedula = cliente.url_foto_cedula
         ? `<div class="detalle-foto-contenedor" style="text-align: center; margin-top: 15px; margin-bottom: 15px; background: #f8fafc; padding: 10px; border-radius: 8px; border: 1px dashed #cbd5e1;">
              <p style="font-weight: 500; margin-bottom: 5px; color: #334155; font-size: 14px;">🪪 Documento de Cédula:</p>
              <img src="${cliente.url_foto_cedula}" alt="Foto Cédula" style="max-width: 100%; max-height: 140px; border-radius: 6px; object-fit: contain; box-shadow: 0 2px 4px rgba(0,0,0,0.05);">
@@ -775,7 +783,6 @@ function verCliente(id) {
            </div>`
         : `<div class="detalle-fila"><span class="detalle-label">🪪 Foto Cédula:</span><span class="detalle-valor" style="font-style: italic; color:#94a3b8;">No cargada en sistema</span></div>`;
 
-    // Inyectamos de forma limpia los campos mapeados dentro de la estructura interna del modal
     cuerpo.innerHTML = `
         ${HTMLFotoCliente}
 
@@ -805,29 +812,18 @@ function verCliente(id) {
         </div>
     `;
 
-    // Añade la clase activa para encender visualmente la ventana modal sobre la pantalla
     document.getElementById('modal-ver-cliente').classList.add('active');
 }
 
-/**
- * Remueve la clase activa para ocultar de nuevo el cuadro flotante de detalles.
- */
 function cerrarModal() {
-    // Quita la clase activa apagando por completo el modal de la vista del navegador
     document.getElementById('modal-ver-cliente').classList.remove('active');
 }
-/**
- * Detecta el cambio en el selector de nivel y asigna automáticamente
- * el límite de créditos correspondiente al campo 'cli-limite'.
- */
+
 function actualizarLimite() {
-    // Captura el valor seleccionado actualmente en el menú de niveles
     const nivel = document.getElementById('cli-nivel').value;
-    // Captura el elemento del campo de texto donde se muestra el límite
     const campoLimite = document.getElementById('cli-limite');
 
-    // Define los límites según la categoría elegida
-    let limite = 2; // Por defecto empezamos con Bronce
+    let limite = 2;
 
     if (nivel === "🥉 Bronce(Nuevo)") {
         limite = 2;
@@ -841,33 +837,19 @@ function actualizarLimite() {
         limite = 15;
     }
 
-    // Asigna el valor calculado al campo de entrada del formulario
     campoLimite.value = limite;
 }
-/**
- * Genera un reporte en Excel limpio y estructurado de la lista global de clientes.
- * Limpia los emojis de los niveles para permitir filtros contables exactos.
- */
-// =========================================================================
-// 📄 MOTORES DE REPORTES EXCEL Y PDF (CLIENTES CON FILTRO DE TIEMPO)
-// =========================================================================
+
 // =========================================================================
 // 📄 MOTORES DE REPORTES EXCEL Y PDF (CLIENTES CON FILTRO INFALIBLE)
 // =========================================================================
 
-/**
- * Genera un reporte en Excel limpio y filtrado por mes.
- */
-/**
- * Genera un reporte en Excel limpio y filtrado por mes (Con formato de fecha VIP).
- */
 function exportarExcelClientes() {
     if (!listaClientesGlobal || listaClientesGlobal.length === 0) {
         alert("⚠️ No hay datos de clientes para exportar en este momento.");
         return;
     }
 
-    // 🔥 EL CEREBRO DEL FILTRO (USANDO CREATED_AT) 🔥
     const filtroElegido = document.getElementById('filtro-mes-reportes') ? document.getElementById('filtro-mes-reportes').value : 'todos';
     let datosAExportar = listaClientesGlobal;
 
@@ -883,8 +865,7 @@ function exportarExcelClientes() {
         }
 
         datosAExportar = listaClientesGlobal.filter(c => {
-            // USAMOS LA COLUMNA INFALIBLE DE SUPABASE
-            if (!c.created_at) return false; 
+            if (!c.created_at) return false;
             const f = new Date(c.created_at);
             return f.getMonth() === mesFiltro && f.getFullYear() === anioFiltro;
         });
@@ -895,12 +876,10 @@ function exportarExcelClientes() {
         return;
     }
 
-    // Mapeamos y limpiamos los datos filtrados
     const datosLimpios = datosAExportar.map(c => {
         let nivelLimpio = c.nivel || "Bronce (Nuevo)";
         nivelLimpio = nivelLimpio.replace(/[\uE000-\uF8FF]|\uD83C[\uDC00-\uDFFF]|\uD83D[\uDC00-\uDFFF]|[\u2011-\u26FF]|\uD83E[\uDC00-\uDFFF]/g, "").trim();
-        
-        // 🔥 EL NUEVO FORMATEADOR DE FECHAS (Ej: lunes 25/julio/2026) 🔥
+
         let fechaBonita = 'Sin fecha';
         if (c.created_at) {
             const f = new Date(c.created_at);
@@ -910,7 +889,7 @@ function exportarExcelClientes() {
             const diaNumero = String(f.getDate()).padStart(2, '0');
             const mesNombre = meses[f.getMonth()];
             const anio = f.getFullYear();
-            
+
             fechaBonita = `${diaSemana} ${diaNumero}/${mesNombre}/${anio}`;
         }
 
@@ -924,7 +903,8 @@ function exportarExcelClientes() {
             "SECTOR": c.sector || 'Sin sector',
             "RUTA": c.ruta || 'Sin ruta',
             "CATEGORÍA": nivelLimpio,
-            "FECHA INGRESO": fechaBonita  // Aquí aplicamos el nuevo formato
+            "REGISTRADO POR": c.usuario_registro || 'Administrador',
+            "FECHA INGRESO": fechaBonita
         };
     });
 
@@ -932,34 +912,30 @@ function exportarExcelClientes() {
     const libro = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(libro, hoja, "Clientes Filtrados");
 
-    // Ajuste de ancho de columnas para que la fecha nueva quepa perfecto
     const anchos = [
-        { wch: 12 }, // Código
-        { wch: 25 }, // Nombres
-        { wch: 25 }, // Apellidos
-        { wch: 15 }, // Cédula
-        { wch: 15 }, // WhatsApp
-        { wch: 25 }, // Correo
-        { wch: 25 }, // Sector
-        { wch: 20 }, // Ruta
-        { wch: 20 }, // Categoría
-        { wch: 25 }  // Fecha Ingreso (Ancho ampliado para el nuevo formato)
+        { wch: 12 },
+        { wch: 25 },
+        { wch: 25 },
+        { wch: 15 },
+        { wch: 15 },
+        { wch: 25 },
+        { wch: 25 },
+        { wch: 20 },
+        { wch: 20 },
+        { wch: 22 },
+        { wch: 25 }
     ];
     hoja['!cols'] = anchos;
 
     XLSX.writeFile(libro, `REPORTE_CLIENTES_${filtroElegido.toUpperCase()}.xlsx`);
 }
 
-/**
- * Genera un PDF Ejecutivo filtrado por mes.
- */
 function generarPdfClientes() {
     if (!listaClientesGlobal || listaClientesGlobal.length === 0) {
         alert("⚠️ No hay datos para generar el PDF.");
         return;
     }
 
-    // 🔥 EL CEREBRO DEL FILTRO (USANDO CREATED_AT) 🔥
     const filtroElegido = document.getElementById('filtro-mes-reportes') ? document.getElementById('filtro-mes-reportes').value : 'todos';
     let datosAExportar = listaClientesGlobal;
     let tituloPeriodo = "HISTORIAL COMPLETO DE CLIENTES";
@@ -979,7 +955,6 @@ function generarPdfClientes() {
         }
 
         datosAExportar = listaClientesGlobal.filter(c => {
-            // USAMOS LA COLUMNA INFALIBLE DE SUPABASE
             if (!c.created_at) return false;
             const f = new Date(c.created_at);
             return f.getMonth() === mesFiltro && f.getFullYear() === anioFiltro;
@@ -1063,3 +1038,17 @@ function generarPdfClientes() {
 
     html2pdf().set(opcionesConfig).from(elementoTemporal).save();
 }
+
+// =========================================================================
+// 🔄 RECARGA AUTOMÁTICA FILTRADA AL ABRIR EL MÓDULO REGISTRAR CLIENTES
+// =========================================================================
+(function engancharRecargaClientesPorRol() {
+    const btnClientes = document.querySelector("aside button[onclick*=\"cambiarModulo('clientes')\"]");
+    if (btnClientes && !btnClientes.dataset.alphaHookClientes) {
+        btnClientes.dataset.alphaHookClientes = '1';
+        btnClientes.addEventListener('click', () => {
+            if (typeof limpiarFormularioClientes === 'function') limpiarFormularioClientes();
+            if (typeof cargarClientes === 'function') cargarClientes();
+        });
+    }
+})();
