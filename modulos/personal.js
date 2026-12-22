@@ -1,15 +1,62 @@
 // =========================================================================
-// 👔🏍️ SISTEMA ALPHA — MÓDULO DE PERSONAL (SUPERVISORES, COBRADORES Y CARTERA)
+// 👔🏍️ SISTEMA ALPHA — MÓDULO DE PERSONAL (SUPERVISORES, COBRADORES, CARTERA Y CAJA)
 // =========================================================================
 
 let cachePersonalAlpha = [];
 let cacheClientesPersonal = [];
 let cacheCreditosActivosPersonal = [];
+let cacheCajasMatrizPersonal = [];
 let mostrarInactivosSup = false;
 let mostrarInactivosCob = false;
+let cobradorCajaActivoId = null;
+let filtroBovedaModalCaja = 'TODAS';
 
 function getDbPersonal() {
     return window.supabaseClient || supabaseClient;
+}
+
+function esGerentePersonalAlpha() {
+    const sesion = window.sesionAlpha;
+    if (!sesion) return false;
+    const rol = String(sesion.rol || '').trim().toLowerCase();
+    if (rol === 'cobrador' || rol === 'supervisor') return false;
+    return ['gerente', 'admin', 'administrador', 'gerencia'].includes(rol);
+}
+
+function redondearMonedaPersonal(val) {
+    return Math.round((parseFloat(val) || 0) * 100) / 100;
+}
+
+function formatearMonedaPersonal(val) {
+    return '$' + redondearMonedaPersonal(val).toLocaleString('en-US', {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2
+    });
+}
+
+function escaparHtmlPersonal(texto) {
+    return String(texto ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+function formatearFechaAlpha(fechaInput, separador = ' ') {
+    const f = fechaInput ? new Date(fechaInput) : new Date();
+    if (isNaN(f.getTime())) return String(fechaInput || '');
+    const dias = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
+    const meses = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+    const diaSem = dias[f.getDay()];
+    const diaNum = String(f.getDate()).padStart(2, '0');
+    const mesTxt = meses[f.getMonth()];
+    const anio2 = String(f.getFullYear()).slice(-2);
+    const horas24 = f.getHours();
+    const sufijo = horas24 >= 12 ? 'pm' : 'am';
+    const hora12 = horas24 % 12 || 12;
+    const min = String(f.getMinutes()).padStart(2, '0');
+    return `${diaSem} ${diaNum}/${mesTxt}/${anio2}${separador}${hora12}:${min} ${sufijo}`;
 }
 
 function obtenerUrlSistemaAlpha() {
@@ -298,7 +345,7 @@ window.cargarModuloCobradores = async function() {
                 <div style="margin-bottom: 22px; border-bottom: 2px solid #e2e8f0; padding-bottom: 15px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
                     <div>
                         <h2 style="color: #0f172a; margin: 0; font-size: 22px; font-weight: 800;">🏍️ Control de Cobradores y Asignación de Carteras</h2>
-                        <p style="color: #64748b; margin: 5px 0 0 0; font-size: 14px;">Cada cobrador solo opera su ruta asignada. Sus clientes de Gerencia permanecen 100% privados.</p>
+                        <p style="color: #64748b; margin: 5px 0 0 0; font-size: 14px;">Cada cobrador solo opera su ruta asignada y su caja autorizada por Gerencia. Sus clientes de Gerencia permanecen privados.</p>
                     </div>
                     <div style="display: flex; gap: 10px;">
                         <button onclick="alternarInactivosPersonal('cobrador')" id="btn-toggle-inactivos-cob" style="padding: 10px 15px; background: #475569; color: white; border: none; border-radius: 8px; font-weight: bold; font-size: 13px; cursor: pointer;">
@@ -481,18 +528,23 @@ function renderizarListaCobradores() {
         const clientesRuta = cacheClientesPersonal.filter(c => c.cobrador_id == cob.id);
         const creditosRuta = cacheCreditosActivosPersonal.filter(cr => cr.cobrador_id == cob.id);
 
+        const saldoCaja = redondearMonedaPersonal(cob.saldo_caja);
+        const saldoInteres = redondearMonedaPersonal(cob.saldo_interes);
+
         const badgeClave = cob.debe_cambiar_clave
             ? `<span style="background: #fef3c7; color: #b45309; padding: 2px 8px; border-radius: 12px; font-size: 11px; font-weight: bold;">🔒 Clave Temporal (${cob.clave})</span>`
             : `<span style="background: #dcfce7; color: #15803d; padding: 2px 8px; border-radius: 12px; font-size: 11px; font-weight: bold;">✅ Clave Personal Activa</span>`;
 
         const botones = cob.estado === 'activo'
             ? `
+                <button onclick="abrirModalCajaCobradorAlpha(${cob.id})" style="padding: 6px 11px; background: #0f172a; color: #4ade80; border: 1px solid #1e293b; border-radius: 6px; font-size: 12px; font-weight: 900; cursor: pointer;">💰 Caja / Fondear</button>
                 <button onclick="verRutaCobradorAlpha(${cob.id})" style="padding: 6px 10px; background: #ecfdf5; color: #047857; border: 1px solid #a7f3d0; border-radius: 6px; font-size: 12px; font-weight: bold; cursor: pointer;">👁️ Ver Ruta</button>
                 <button onclick="editarPersonalAlpha(${cob.id}, 'cobrador')" style="padding: 6px 10px; background: #e0f2fe; color: #0369a1; border: 1px solid #bae6fd; border-radius: 6px; font-size: 12px; font-weight: bold; cursor: pointer;">✏️ Editar</button>
                 <button onclick="resetearClavePersonalAlpha(${cob.id})" style="padding: 6px 10px; background: #fef3c7; color: #b45309; border: 1px solid #fde68a; border-radius: 6px; font-size: 12px; font-weight: bold; cursor: pointer;">🔑 Reset Clave</button>
                 <button onclick="cambiarEstadoPersonalAlpha(${cob.id}, 'inactivo', 'cobrador')" style="padding: 6px 10px; background: #fee2e2; color: #b91c1c; border: 1px solid #fecaca; border-radius: 6px; font-size: 12px; font-weight: bold; cursor: pointer;">🚫 Baja</button>
               `
             : `
+                <button onclick="abrirModalCajaCobradorAlpha(${cob.id})" style="padding: 6px 11px; background: #0f172a; color: #fbbf24; border: 1px solid #1e293b; border-radius: 6px; font-size: 12px; font-weight: 900; cursor: pointer;">💰 Auditar / Liquidar Caja</button>
                 <button onclick="cambiarEstadoPersonalAlpha(${cob.id}, 'activo', 'cobrador')" style="padding: 6px 12px; background: #10b981; color: white; border: none; border-radius: 6px; font-size: 12px; font-weight: bold; cursor: pointer;">♻️ Reactivar</button>
               `;
 
@@ -506,6 +558,18 @@ function renderizarListaCobradores() {
                         </div>
                     </div>
                     <div>${badgeClave}</div>
+                </div>
+
+                <!-- SALDOS DE LA GAVETA EXCLUSIVA DEL COBRADOR -->
+                <div style="margin-top: 10px; display: flex; gap: 10px; flex-wrap: wrap;">
+                    <div style="flex: 1; min-width: 150px; background: #0f172a; color: white; padding: 9px 12px; border-radius: 8px; border-left: 4px solid #10b981;">
+                        <div style="font-size: 10px; text-transform: uppercase; letter-spacing: 0.4px; color: #94a3b8; font-weight: 700;">💵 Capital en Caja (Disponible)</div>
+                        <div style="font-size: 17px; font-weight: 900; color: #4ade80; margin-top: 2px;">${formatearMonedaPersonal(saldoCaja)}</div>
+                    </div>
+                    <div style="flex: 1; min-width: 150px; background: #0f172a; color: white; padding: 9px 12px; border-radius: 8px; border-left: 4px solid #f59e0b;">
+                        <div style="font-size: 10px; text-transform: uppercase; letter-spacing: 0.4px; color: #94a3b8; font-weight: 700;">📈 Interés / Utilidad Acum.</div>
+                        <div style="font-size: 17px; font-weight: 900; color: #fbbf24; margin-top: 2px;">${formatearMonedaPersonal(saldoInteres)}</div>
+                    </div>
                 </div>
 
                 <div style="margin-top: 10px; display: flex; gap: 10px; flex-wrap: wrap; font-size: 12px;">
@@ -723,9 +787,15 @@ window.cambiarEstadoPersonalAlpha = async function(id, nuevoEstado, rol) {
 
     if (nuevoEstado === 'inactivo' && rol === 'cobrador') {
         const activos = cacheCreditosActivosPersonal.filter(cr => cr.cobrador_id == id).length;
-        const avisoExtra = activos > 0
-            ? `\n\n⚠️ ATENCIÓN: Este cobrador aún tiene ${activos} crédito(s) activo(s) en su ruta. Recuerde traspasar su cartera abajo para que otro cobrador continúe cobrando.`
-            : '';
+        const saldoPendCaja = redondearMonedaPersonal(persona.saldo_caja);
+        const saldoPendInt = redondearMonedaPersonal(persona.saldo_interes);
+        let avisoExtra = '';
+        if (activos > 0) {
+            avisoExtra += `\n\n⚠️ ATENCIÓN: Este cobrador aún tiene ${activos} crédito(s) activo(s) en su ruta. Recuerde traspasar su cartera abajo para que otro cobrador continúe cobrando.`;
+        }
+        if (saldoPendCaja > 0 || saldoPendInt > 0) {
+            avisoExtra += `\n\n💰 SALDO EN CAJA PENDIENTE: Capital ${formatearMonedaPersonal(saldoPendCaja)} | Interés ${formatearMonedaPersonal(saldoPendInt)}. Podrá liquidarlo con el botón "Auditar / Liquidar Caja".`;
+        }
         if (!confirm(`¿Desea dar de baja a ${persona.nombres} ${persona.apellidos}? Ya no podrá ingresar al sistema.${avisoExtra}`)) return;
     } else if (nuevoEstado === 'inactivo') {
         if (!confirm(`¿Desea dar de baja al supervisor ${persona.nombres} ${persona.apellidos}? Sus cobradores quedarán reportando directo a Gerencia.`)) return;
@@ -936,7 +1006,7 @@ async function cargarBitacoraTraspasosAlpha() {
         };
 
         cont.innerHTML = data.map(h => {
-            const f = new Date(h.fecha_traspaso).toLocaleString('es-EC', { dateStyle: 'short', timeStyle: 'short' });
+            const f = formatearFechaAlpha(h.fecha_traspaso);
             const cli = h.cliente_id ? cacheClientesPersonal.find(c => c.id == h.cliente_id) : null;
             const sujeto = cli ? `👤 ${cli.nombres} ${cli.apellidos}` : '📦 Cartera';
             return `
@@ -948,5 +1018,620 @@ async function cargarBitacoraTraspasosAlpha() {
         }).join('');
     } catch (err) {
         cont.innerHTML = `<div style="color: #ef4444; font-size: 12px;">Error cargando bitácora: ${err.message}</div>`;
+    }
+}
+
+// =========================================================================
+// 💰 MÓDULO 3: GESTIÓN DE CAJA DE COBRADORES (EXCLUSIVO GERENCIA)
+// =========================================================================
+function asegurarModalCajaCobradorAlpha() {
+    if (document.getElementById('modal-caja-cobrador-alpha')) return;
+
+    const overlay = document.createElement('div');
+    overlay.id = 'modal-caja-cobrador-alpha';
+    overlay.style.cssText = 'display:none; position:fixed; inset:0; background:rgba(15,23,42,0.72); z-index:99990; align-items:center; justify-content:center; padding:16px; backdrop-filter:blur(3px);';
+    overlay.addEventListener('click', (e) => {
+        if (e.target === overlay) cerrarModalCajaCobradorAlpha();
+    });
+
+    overlay.innerHTML = `
+        <div style="background:#f8fafc; width:100%; max-width:860px; max-height:92vh; overflow-y:auto; border-radius:14px; box-shadow:0 25px 50px -12px rgba(0,0,0,0.45); border:1px solid #cbd5e1; font-family:inherit;">
+            <!-- CABECERA -->
+            <div style="background:#0f172a; color:white; padding:18px 22px; display:flex; justify-content:space-between; align-items:center; gap:12px; position:sticky; top:0; z-index:2; border-bottom:3px solid #10b981;">
+                <div>
+                    <h3 id="caja-cob-titulo" style="margin:0; font-size:18px; font-weight:900;">💰 Caja Exclusiva de Cobrador</h3>
+                    <p id="caja-cob-subtitulo" style="margin:4px 0 0 0; font-size:12px; color:#94a3b8;">Solo Gerencia puede fondear, retirar o liquidar fondos.</p>
+                </div>
+                <button type="button" onclick="cerrarModalCajaCobradorAlpha()" style="background:#334155; color:white; border:none; border-radius:8px; width:36px; height:36px; font-size:18px; font-weight:bold; cursor:pointer;">✕</button>
+            </div>
+
+            <div style="padding:20px;">
+                <!-- TARJETAS DE SALDO EN VIVO -->
+                <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:14px; margin-bottom:20px;">
+                    <div style="background:#0f172a; color:white; padding:15px; border-radius:10px; border-left:5px solid #10b981;">
+                        <div style="font-size:11px; color:#94a3b8; font-weight:700; text-transform:uppercase;">💵 Capital Operativo (Para Prestar)</div>
+                        <div id="caja-cob-saldo-capital" style="font-size:26px; font-weight:900; color:#4ade80; margin-top:4px;">$0.00</div>
+                        <div id="caja-cob-desglose-capital" style="font-size:11px; color:#cbd5e1; margin-top:6px;">Efec: $0.00 • Transf: $0.00</div>
+                    </div>
+                    <div style="background:#0f172a; color:white; padding:15px; border-radius:10px; border-left:5px solid #f59e0b;">
+                        <div style="font-size:11px; color:#94a3b8; font-weight:700; text-transform:uppercase;">📈 Interés / Utilidad Acumulada</div>
+                        <div id="caja-cob-saldo-interes" style="font-size:26px; font-weight:900; color:#fbbf24; margin-top:4px;">$0.00</div>
+                        <div id="caja-cob-desglose-interes" style="font-size:11px; color:#cbd5e1; margin-top:6px;">Efec: $0.00 • Transf: $0.00</div>
+                    </div>
+                </div>
+
+                <!-- FORMULARIO DE MOVIMIENTO -->
+                <div style="background:white; border:1px solid #cbd5e1; border-radius:10px; padding:18px; margin-bottom:20px;">
+                    <h4 style="margin:0 0 14px 0; font-size:14px; color:#0f172a; font-weight:800;">📝 Registrar Movimiento de Gerencia en esta Caja</h4>
+
+                    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(170px, 1fr)); gap:12px; margin-bottom:12px;">
+                        <div>
+                            <label style="display:block; font-size:11px; font-weight:bold; color:#475569; margin-bottom:4px;">Bóveda *</label>
+                            <select id="caja-cob-boveda" onchange="actualizarControlesModalCajaAlpha()" style="width:100%; padding:10px; border:1px solid #cbd5e1; border-radius:6px; background:#f8fafc; font-weight:bold;">
+                                <option value="CAPITAL">💵 CAPITAL (Fondo operativo)</option>
+                                <option value="INTERES">📈 INTERÉS (Utilidad / Mora)</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label style="display:block; font-size:11px; font-weight:bold; color:#475569; margin-bottom:4px;">Tipo de Operación *</label>
+                            <select id="caja-cob-naturaleza" onchange="actualizarControlesModalCajaAlpha()" style="width:100%; padding:10px; border:1px solid #cbd5e1; border-radius:6px; background:#f8fafc; font-weight:bold;">
+                                <option value="INGRESO">➕ ENTREGAR / FONDEAR</option>
+                                <option value="EGRESO">➖ RETIRAR / LIQUIDAR</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label style="display:block; font-size:11px; font-weight:bold; color:#475569; margin-bottom:4px;">Método *</label>
+                            <select id="caja-cob-metodo" style="width:100%; padding:10px; border:1px solid #cbd5e1; border-radius:6px; background:white; font-weight:bold;">
+                                <option value="EFECTIVO">💵 EFECTIVO</option>
+                                <option value="TRANSFERENCIA">🏦 TRANSFERENCIA</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label style="display:block; font-size:11px; font-weight:bold; color:#475569; margin-bottom:4px;">Monto ($) *</label>
+                            <input type="number" id="caja-cob-monto" step="0.01" min="0.01" placeholder="0.00" style="width:100%; padding:10px; border:2px solid #0284c7; border-radius:6px; font-size:15px; font-weight:900; color:#0f172a; box-sizing:border-box;">
+                        </div>
+                    </div>
+
+                    <div style="margin-bottom:12px;">
+                        <label id="caja-cob-label-origen" style="display:block; font-size:11px; font-weight:bold; color:#475569; margin-bottom:4px;">¿De dónde sale el fondo que entrega al cobrador?</label>
+                        <select id="caja-cob-origen" style="width:100%; padding:10px; border:1px solid #cbd5e1; border-radius:6px; background:#f0f9ff; font-weight:bold; color:#0f172a;">
+                            <option value="EXTERNO">🌐 Fondeo / Ajuste Externo (NO modifica mi Bóveda Matriz ni Bancos)</option>
+                        </select>
+                        <small id="caja-cob-nota-origen" style="display:block; margin-top:4px; color:#64748b; font-size:11px;">Si elige Efectivo Matriz o un Banco, se actualizará también su saldo en Módulo Capital.</small>
+                    </div>
+
+                    <div style="display:flex; gap:12px; flex-wrap:wrap; align-items:flex-end;">
+                        <div style="flex:1; min-width:230px;">
+                            <label style="display:block; font-size:11px; font-weight:bold; color:#475569; margin-bottom:4px;">Concepto / Detalle de Auditoría *</label>
+                            <input type="text" id="caja-cob-concepto" placeholder="Ej: Fondo inicial en efectivo entregado en oficina" style="width:100%; padding:10px; border:1px solid #cbd5e1; border-radius:6px; box-sizing:border-box;">
+                        </div>
+                        <button type="button" id="caja-cob-btn-ejecutar" onclick="registrarMovimientoCajaCobradorAlpha()" style="padding:11px 20px; background:#059669; color:white; border:none; border-radius:8px; font-weight:900; font-size:13px; cursor:pointer; white-space:nowrap;">
+                            💚 Registrar Entrega / Fondeo
+                        </button>
+                    </div>
+                </div>
+
+                <!-- BITÁCORA DEL COBRADOR -->
+                <div style="background:white; border:1px solid #cbd5e1; border-radius:10px; padding:18px;">
+                    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px; border-bottom:1px solid #e2e8f0; padding-bottom:10px;">
+                        <h4 style="margin:0; font-size:14px; color:#0f172a; font-weight:800;">📜 Historial de Movimientos de esta Caja</h4>
+                        <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                            <button type="button" id="caja-cob-filtro-TODAS" onclick="filtrarHistorialCajaModalAlpha('TODAS')" style="padding:5px 10px; border-radius:6px; border:1px solid #cbd5e1; background:#0f172a; color:white; font-size:11px; font-weight:bold; cursor:pointer;">Todas</button>
+                            <button type="button" id="caja-cob-filtro-CAPITAL" onclick="filtrarHistorialCajaModalAlpha('CAPITAL')" style="padding:5px 10px; border-radius:6px; border:1px solid #cbd5e1; background:white; color:#334155; font-size:11px; font-weight:bold; cursor:pointer;">💵 Capital</button>
+                            <button type="button" id="caja-cob-filtro-INTERES" onclick="filtrarHistorialCajaModalAlpha('INTERES')" style="padding:5px 10px; border-radius:6px; border:1px solid #cbd5e1; background:white; color:#334155; font-size:11px; font-weight:bold; cursor:pointer;">📈 Interés</button>
+                        </div>
+                    </div>
+                    <div id="caja-cob-historial" style="display:flex; flex-direction:column; gap:8px; max-height:300px; overflow-y:auto;">
+                        <div style="text-align:center; color:#94a3b8; padding:18px; font-size:12px;">Cargando movimientos...</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    `;
+
+    document.body.appendChild(overlay);
+}
+
+window.abrirModalCajaCobradorAlpha = async function(cobradorId) {
+    if (!esGerentePersonalAlpha()) {
+        alert('🔒 Acceso restringido: solo Gerencia puede administrar cajas de cobradores.');
+        return;
+    }
+
+    asegurarModalCajaCobradorAlpha();
+    cobradorCajaActivoId = cobradorId;
+    filtroBovedaModalCaja = 'TODAS';
+
+    const modal = document.getElementById('modal-caja-cobrador-alpha');
+    modal.style.display = 'flex';
+
+    // Resetear campos del formulario
+    document.getElementById('caja-cob-boveda').value = 'CAPITAL';
+    document.getElementById('caja-cob-naturaleza').value = 'INGRESO';
+    document.getElementById('caja-cob-metodo').value = 'EFECTIVO';
+    document.getElementById('caja-cob-monto').value = '';
+    document.getElementById('caja-cob-concepto').value = '';
+
+    document.getElementById('caja-cob-titulo').innerText = '💰 Cargando caja...';
+    document.getElementById('caja-cob-historial').innerHTML = '<div style="text-align:center; color:#94a3b8; padding:18px; font-size:12px;">⏳ Consultando saldo y movimientos...</div>';
+
+    try {
+        const db = getDbPersonal();
+        const { data: cob, error } = await db
+            .from('personal')
+            .select('id, nombres, apellidos, usuario, telefono, estado, saldo_caja, saldo_interes')
+            .eq('id', cobradorId)
+            .single();
+
+        if (error) throw error;
+
+        const tagEstado = cob.estado === 'activo' ? 'ACTIVO' : 'INACTIVO';
+        document.getElementById('caja-cob-titulo').innerText = `💰 Caja Exclusiva — ${cob.nombres} ${cob.apellidos}`;
+        document.getElementById('caja-cob-subtitulo').innerText = `Usuario: ${cob.usuario} • Tel: ${cob.telefono || 'Sin número'} • Estado: ${tagEstado}`;
+        document.getElementById('caja-cob-saldo-capital').innerText = formatearMonedaPersonal(cob.saldo_caja);
+        document.getElementById('caja-cob-saldo-interes').innerText = formatearMonedaPersonal(cob.saldo_interes);
+
+        await cargarCajasMatrizParaFondeo();
+        actualizarControlesModalCajaAlpha();
+        await cargarHistorialCajaCobradorModal(cobradorId, 'TODAS');
+    } catch (err) {
+        alert('❌ Error al abrir la caja del cobrador: ' + err.message);
+        cerrarModalCajaCobradorAlpha();
+    }
+};
+
+window.cerrarModalCajaCobradorAlpha = function() {
+    const modal = document.getElementById('modal-caja-cobrador-alpha');
+    if (modal) modal.style.display = 'none';
+    cobradorCajaActivoId = null;
+};
+
+async function cargarCajasMatrizParaFondeo() {
+    const sel = document.getElementById('caja-cob-origen');
+    if (!sel) return;
+
+    const db = getDbPersonal();
+    sel.innerHTML = '<option value="EXTERNO">🌐 Fondeo / Ajuste Externo (NO modifica mi Bóveda Matriz ni Bancos)</option>';
+
+    try {
+        const { data, error } = await db.from('cajas_capital').select('*').order('id', { ascending: true });
+        if (error) throw error;
+        cacheCajasMatrizPersonal = data || [];
+
+        cacheCajasMatrizPersonal.forEach(c => {
+            const nombre = c.nombre || c.nombre_caja || c.descripcion || c.banco || (c.id === 1 ? 'Efectivo Matriz' : `Caja / Banco #${c.id}`);
+            const saldoTxt = formatearMonedaPersonal(c.saldo_actual);
+            sel.innerHTML += `<option value="${c.id}">🏛️ ${escaparHtmlPersonal(nombre)} — Saldo actual: ${saldoTxt}</option>`;
+        });
+    } catch (err) {
+        console.warn('No se pudieron cargar cajas_capital:', err.message);
+        cacheCajasMatrizPersonal = [];
+    }
+}
+
+window.actualizarControlesModalCajaAlpha = function() {
+    const boveda = document.getElementById('caja-cob-boveda')?.value || 'CAPITAL';
+    const naturaleza = document.getElementById('caja-cob-naturaleza')?.value || 'INGRESO';
+    const selOrigen = document.getElementById('caja-cob-origen');
+    const lblOrigen = document.getElementById('caja-cob-label-origen');
+    const notaOrigen = document.getElementById('caja-cob-nota-origen');
+    const btn = document.getElementById('caja-cob-btn-ejecutar');
+
+    if (boveda === 'INTERES') {
+        selOrigen.value = 'EXTERNO';
+        selOrigen.disabled = true;
+        selOrigen.style.background = '#fef3c7';
+        lblOrigen.innerText = 'Cruce con Módulo Capital (Deshabilitado para Interés)';
+        notaOrigen.innerText = 'Para mantener separado Capital e Interés, los movimientos de utilidad no modifican cajas_capital automáticamente.';
+    } else {
+        selOrigen.disabled = false;
+        selOrigen.style.background = '#f0f9ff';
+        if (naturaleza === 'INGRESO') {
+            lblOrigen.innerText = '¿De dónde sale el fondo que entrega al cobrador?';
+            notaOrigen.innerText = 'Si elige una caja/banco de su Módulo Capital, ese monto se descontará allá y se sumará a la caja del cobrador.';
+        } else {
+            lblOrigen.innerText = '¿A dónde ingresa el capital que retira / liquida del cobrador?';
+            notaOrigen.innerText = 'Si elige una caja/banco de su Módulo Capital, ese monto se restará al cobrador y regresará allá.';
+        }
+    }
+
+    if (btn) {
+        if (naturaleza === 'INGRESO') {
+            btn.innerText = boveda === 'CAPITAL' ? '💚 Registrar Entrega / Fondeo' : '🟡 Registrar Reingreso de Interés';
+            btn.style.background = boveda === 'CAPITAL' ? '#059669' : '#d97706';
+        } else {
+            btn.innerText = boveda === 'CAPITAL' ? '🔴 Registrar Retiro / Liquidación' : '🔴 Registrar Liquidación de Interés';
+            btn.style.background = '#dc2626';
+        }
+    }
+};
+
+window.filtrarHistorialCajaModalAlpha = async function(filtro) {
+    filtroBovedaModalCaja = filtro;
+    ['TODAS', 'CAPITAL', 'INTERES'].forEach(f => {
+        const b = document.getElementById(`caja-cob-filtro-${f}`);
+        if (!b) return;
+        if (f === filtro) {
+            b.style.background = '#0f172a';
+            b.style.color = 'white';
+        } else {
+            b.style.background = 'white';
+            b.style.color = '#334155';
+        }
+    });
+
+    if (cobradorCajaActivoId) {
+        await cargarHistorialCajaCobradorModal(cobradorCajaActivoId, filtro);
+    }
+};
+
+async function cargarHistorialCajaCobradorModal(cobradorId, filtroBoveda = 'TODAS') {
+    const cont = document.getElementById('caja-cob-historial');
+    if (!cont) return;
+
+    try {
+        const db = getDbPersonal();
+        const { data, error } = await db
+            .from('historial_caja_cobradores')
+            .select('*')
+            .eq('cobrador_id', cobradorId)
+            .order('created_at', { ascending: false });
+
+        if (error) throw error;
+        const todos = data || [];
+
+        // Calcular desglose neto Efectivo vs Transferencia por bóveda
+        const calc = {
+            CAPITAL: { EFECTIVO: 0, TRANSFERENCIA: 0 },
+            INTERES: { EFECTIVO: 0, TRANSFERENCIA: 0 }
+        };
+        todos.forEach(m => {
+            const b = m.boveda === 'INTERES' ? 'INTERES' : 'CAPITAL';
+            const mp = m.metodo_pago === 'TRANSFERENCIA' ? 'TRANSFERENCIA' : 'EFECTIVO';
+            const signo = m.naturaleza === 'INGRESO' ? 1 : -1;
+            calc[b][mp] = redondearMonedaPersonal(calc[b][mp] + signo * parseFloat(m.monto || 0));
+        });
+
+        const dCap = document.getElementById('caja-cob-desglose-capital');
+        const dInt = document.getElementById('caja-cob-desglose-interes');
+        if (dCap) dCap.innerText = `Efec: ${formatearMonedaPersonal(calc.CAPITAL.EFECTIVO)} • Transf: ${formatearMonedaPersonal(calc.CAPITAL.TRANSFERENCIA)}`;
+        if (dInt) dInt.innerText = `Efec: ${formatearMonedaPersonal(calc.INTERES.EFECTIVO)} • Transf: ${formatearMonedaPersonal(calc.INTERES.TRANSFERENCIA)}`;
+
+        const lista = filtroBoveda === 'TODAS'
+            ? todos
+            : todos.filter(m => m.boveda === filtroBoveda);
+
+        if (lista.length === 0) {
+            cont.innerHTML = '<div style="text-align:center; color:#94a3b8; padding:20px; font-size:12px;">Sin movimientos registrados en esta vista todavía.</div>';
+            return;
+        }
+
+        cont.innerHTML = lista.slice(0, 40).map(m => {
+            const esIngreso = m.naturaleza === 'INGRESO';
+            const colorMonto = esIngreso ? '#15803d' : '#b91c1c';
+            const signoTxt = esIngreso ? '+' : '-';
+            const badgeBov = m.boveda === 'INTERES'
+                ? '<span style="background:#fef3c7; color:#b45309; padding:1px 7px; border-radius:8px; font-size:10px; font-weight:800;">INTERÉS</span>'
+                : '<span style="background:#dcfce7; color:#15803d; padding:1px 7px; border-radius:8px; font-size:10px; font-weight:800;">CAPITAL</span>';
+            const badgeMet = m.metodo_pago === 'TRANSFERENCIA'
+                ? '<span style="background:#dbeafe; color:#1d4ed8; padding:1px 7px; border-radius:8px; font-size:10px; font-weight:800;">TRANSFERENCIA</span>'
+                : '<span style="background:#f1f5f9; color:#334155; padding:1px 7px; border-radius:8px; font-size:10px; font-weight:800;">EFECTIVO</span>';
+            const fechaFmt = formatearFechaAlpha(m.created_at);
+            const origenTxt = m.origen_gerencia ? ` • Origen/Destino: ${escaparHtmlPersonal(m.origen_gerencia)}` : '';
+
+            return `
+                <div style="background:#f8fafc; border:1px solid #e2e8f0; border-left:4px solid ${esIngreso ? '#10b981' : '#ef4444'}; border-radius:8px; padding:10px 12px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+                    <div style="flex:1; min-width:220px;">
+                        <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-bottom:3px;">
+                            ${badgeBov} ${badgeMet}
+                            <strong style="font-size:12px; color:#0f172a;">${escaparHtmlPersonal(m.tipo || '')}</strong>
+                        </div>
+                        <div style="font-size:12px; color:#334155;">${escaparHtmlPersonal(m.concepto || 'Sin detalle')}</div>
+                        <div style="font-size:11px; color:#64748b; margin-top:2px;">
+                            📅 ${fechaFmt} • 👤 ${escaparHtmlPersonal(m.realizado_por || 'GERENCIA')}${origenTxt}
+                        </div>
+                    </div>
+                    <div style="text-align:right; min-width:120px;">
+                        <div style="font-size:16px; font-weight:900; color:${colorMonto};">${signoTxt}${formatearMonedaPersonal(m.monto)}</div>
+                        <div style="font-size:10px; color:#64748b;">${formatearMonedaPersonal(m.saldo_anterior)} → <strong>${formatearMonedaPersonal(m.saldo_nuevo)}</strong></div>
+                    </div>
+                </div>
+            `;
+        }).join('');
+    } catch (err) {
+        cont.innerHTML = `<div style="color:#ef4444; font-size:12px; padding:10px;">Error cargando historial: ${escaparHtmlPersonal(err.message)}</div>`;
+    }
+}
+
+window.registrarMovimientoCajaCobradorAlpha = async function() {
+    if (!esGerentePersonalAlpha()) {
+        alert('🔒 Acceso denegado: solo Gerencia puede mover fondos en las cajas de cobradores.');
+        return;
+    }
+
+    const cobradorId = cobradorCajaActivoId;
+    if (!cobradorId) return;
+
+    const boveda = document.getElementById('caja-cob-boveda').value;
+    const naturaleza = document.getElementById('caja-cob-naturaleza').value;
+    const metodoPago = document.getElementById('caja-cob-metodo').value;
+    const montoRaw = parseFloat(document.getElementById('caja-cob-monto').value);
+    const monto = redondearMonedaPersonal(montoRaw);
+    const origenSeleccionado = boveda === 'INTERES' ? 'EXTERNO' : document.getElementById('caja-cob-origen').value;
+    const concepto = document.getElementById('caja-cob-concepto').value.trim();
+
+    if (!Number.isFinite(montoRaw) || monto <= 0) {
+        alert('⚠️ Ingrese un monto válido mayor a $0.00.');
+        return;
+    }
+    if (!concepto) {
+        alert('⚠️ Escriba el concepto o detalle de auditoría para este movimiento.');
+        return;
+    }
+
+    const btn = document.getElementById('caja-cob-btn-ejecutar');
+    if (btn) btn.disabled = true;
+
+    const db = getDbPersonal();
+    const campoSaldo = boveda === 'CAPITAL' ? 'saldo_caja' : 'saldo_interes';
+
+    try {
+        // 1. Re-leer saldo fresco del cobrador en Supabase
+        const { data: cob, error: errCob } = await db
+            .from('personal')
+            .select('id, nombres, apellidos, telefono, usuario, saldo_caja, saldo_interes')
+            .eq('id', cobradorId)
+            .single();
+
+        if (errCob) throw errCob;
+
+        const nombreCob = `${cob.nombres} ${cob.apellidos}`.trim().toUpperCase();
+        const saldoAnterior = redondearMonedaPersonal(cob[campoSaldo]);
+
+        if (naturaleza === 'EGRESO' && monto > saldoAnterior) {
+            alert(`⛔ Operación cancelada: no puede retirar ${formatearMonedaPersonal(monto)} porque el saldo actual de ${boveda} de ${nombreCob} es ${formatearMonedaPersonal(saldoAnterior)}.`);
+            return;
+        }
+
+        const saldoNuevo = redondearMonedaPersonal(
+            naturaleza === 'INGRESO' ? saldoAnterior + monto : saldoAnterior - monto
+        );
+
+        // 2. Si cruza con Módulo Capital (cajas_capital), validar saldo fresco allí también
+        let cajaMatrizObj = null;
+        let cajaMatrizId = null;
+        let saldoMatrizAnterior = 0;
+        let saldoMatrizNuevo = 0;
+        let origenTexto = boveda === 'INTERES'
+            ? 'Registro Independiente (Interés Cobrador)'
+            : (naturaleza === 'INGRESO' ? 'Fondeo Externo' : 'Liquidación Externa');
+
+        if (boveda === 'CAPITAL' && origenSeleccionado !== 'EXTERNO') {
+            cajaMatrizId = parseInt(origenSeleccionado);
+            const { data: cajaFresh, error: errMat } = await db
+                .from('cajas_capital')
+                .select('*')
+                .eq('id', cajaMatrizId)
+                .single();
+
+            if (errMat) throw errMat;
+
+            cajaMatrizObj = cajaFresh;
+            const nombreCaja = cajaFresh.nombre || cajaFresh.nombre_caja || cajaFresh.descripcion || cajaFresh.banco || (cajaFresh.id === 1 ? 'Efectivo Matriz' : `Caja / Banco #${cajaFresh.id}`);
+            saldoMatrizAnterior = redondearMonedaPersonal(cajaFresh.saldo_actual);
+
+            if (naturaleza === 'INGRESO') {
+                // Gerencia entrega dinero -> SALE de cajas_capital
+                if (monto > saldoMatrizAnterior) {
+                    alert(`⛔ Fondos insuficientes en ${nombreCaja} (${formatearMonedaPersonal(saldoMatrizAnterior)}) para entregar ${formatearMonedaPersonal(monto)}.\n\nSi el efectivo proviene de otro bolsillo, elija "Fondeo Externo".`);
+                    return;
+                }
+                saldoMatrizNuevo = redondearMonedaPersonal(saldoMatrizAnterior - monto);
+            } else {
+                // Gerencia retira/liquida capital del cobrador -> ENTRA a cajas_capital
+                saldoMatrizNuevo = redondearMonedaPersonal(saldoMatrizAnterior + monto);
+            }
+            origenTexto = `${nombreCaja} (#${cajaMatrizId})`;
+        }
+
+        const accionTexto = naturaleza === 'INGRESO' ? 'ENTREGAR / FONDEAR' : 'RETIRAR / LIQUIDAR';
+        const resumenCruce = cajaMatrizObj
+            ? `\n🏛️ Cruce Módulo Capital: ${origenTexto} (${formatearMonedaPersonal(saldoMatrizAnterior)} → ${formatearMonedaPersonal(saldoMatrizNuevo)})`
+            : `\n🌐 Cruce Módulo Capital: Ninguno (${origenTexto})`;
+
+        const okConfirm = confirm(
+            `💰 CONFIRMAR MOVIMIENTO DE CAJA\n\n` +
+            `🏍️ Cobrador: ${nombreCob}\n` +
+            `📦 Bóveda: ${boveda}\n` +
+            `🔄 Acción: ${accionTexto} (${metodoPago})\n` +
+            `💵 Monto: ${formatearMonedaPersonal(monto)}\n` +
+            `📊 Saldo Cobrador: ${formatearMonedaPersonal(saldoAnterior)} → ${formatearMonedaPersonal(saldoNuevo)}` +
+            `${resumenCruce}\n` +
+            `📝 Concepto: ${concepto}\n\n` +
+            `¿Desea aplicar este movimiento oficial?`
+        );
+        if (!okConfirm) return;
+
+        // 3. Actualizar saldo en personal
+        const { error: errUpdCob } = await db
+            .from('personal')
+            .update({ [campoSaldo]: saldoNuevo })
+            .eq('id', cobradorId);
+
+        if (errUpdCob) throw errUpdCob;
+
+        // 4. Registrar en bitácora historial_caja_cobradores (con rollback si falla)
+        const tipoOperacion = naturaleza === 'INGRESO'
+            ? 'FONDEO_GERENCIA'
+            : (boveda === 'INTERES' ? 'LIQUIDACION_CIERRE' : 'RETIRO_GERENCIA');
+
+        const { data: histInsertado, error: errHist } = await db
+            .from('historial_caja_cobradores')
+            .insert([{
+                cobrador_id: cobradorId,
+                boveda,
+                naturaleza,
+                tipo: tipoOperacion,
+                metodo_pago: metodoPago,
+                monto,
+                saldo_anterior: saldoAnterior,
+                saldo_nuevo: saldoNuevo,
+                origen_gerencia: origenTexto,
+                referencia_id: cajaMatrizId,
+                concepto,
+                realizado_por: 'GERENCIA (Administración)'
+            }])
+            .select('id')
+            .single();
+
+        if (errHist) {
+            await db.from('personal').update({ [campoSaldo]: saldoAnterior }).eq('id', cobradorId);
+            throw errHist;
+        }
+
+        // 5. Si cruzó con cajas_capital, actualizar saldo y registrar en historial_capital
+        let avisoExtra = '';
+        if (boveda === 'CAPITAL' && cajaMatrizObj) {
+            const { error: errUpdMat } = await db
+                .from('cajas_capital')
+                .update({ saldo_actual: saldoMatrizNuevo })
+                .eq('id', cajaMatrizId);
+
+            if (errUpdMat) {
+                // Rollback completo si no se pudo actualizar cajas_capital
+                if (histInsertado?.id) {
+                    await db.from('historial_caja_cobradores').delete().eq('id', histInsertado.id);
+                }
+                await db.from('personal').update({ [campoSaldo]: saldoAnterior }).eq('id', cobradorId);
+                throw errUpdMat;
+            }
+
+            const montoHistMatriz = naturaleza === 'INGRESO' ? -monto : monto;
+            const conceptoMatriz = naturaleza === 'INGRESO'
+                ? `🔴 EGRESO: Fondeo caja cobrador (${nombreCob}) - ${concepto}`
+                : `🟢 INGRESO: Retiro/liquidación caja cobrador (${nombreCob}) - ${concepto}`;
+
+            const { error: errHistMat } = await db
+                .from('historial_capital')
+                .insert([{
+                    caja_id: cajaMatrizId,
+                    monto: montoHistMatriz,
+                    concepto: conceptoMatriz
+                }]);
+
+            if (errHistMat) {
+                avisoExtra = `\n\n⚠️ El saldo de ${origenTexto} SÍ se actualizó, pero no se pudo escribir la línea en historial_capital (${errHistMat.message}). Revise Módulo Capital.`;
+            }
+
+            if (typeof cargarDatosCapital === 'function') cargarDatosCapital();
+            if (typeof cargarHistorialCapital === 'function') cargarHistorialCapital();
+        }
+
+        // 6. Refrescar pantalla y modal en vivo
+        document.getElementById('caja-cob-monto').value = '';
+        document.getElementById('caja-cob-concepto').value = '';
+        document.getElementById('caja-cob-saldo-capital').innerText = formatearMonedaPersonal(
+            boveda === 'CAPITAL' ? saldoNuevo : cob.saldo_caja
+        );
+        document.getElementById('caja-cob-saldo-interes').innerText = formatearMonedaPersonal(
+            boveda === 'INTERES' ? saldoNuevo : cob.saldo_interes
+        );
+
+        await Promise.all([
+            sincronizarDatosPersonalAlpha(),
+            cargarCajasMatrizParaFondeo(),
+            cargarHistorialCajaCobradorModal(cobradorId, filtroBovedaModalCaja)
+        ]);
+        renderizarListaCobradores();
+        actualizarControlesModalCajaAlpha();
+
+        if (avisoExtra) {
+            alert(`✅ Movimiento aplicado en la caja de ${nombreCob}.${avisoExtra}`);
+        }
+
+        // 7. Ofrecer comprobante por WhatsApp / SMS al cobrador
+        await notificarMovimientoCajaCobradorAlpha({
+            cobrador: cob,
+            boveda,
+            naturaleza,
+            metodoPago,
+            monto,
+            saldoAnterior,
+            saldoNuevo,
+            concepto
+        });
+    } catch (err) {
+        alert('❌ Error al registrar el movimiento de caja: ' + err.message);
+    } finally {
+        if (btn) btn.disabled = false;
+    }
+};
+
+async function notificarMovimientoCajaCobradorAlpha({ cobrador, boveda, naturaleza, metodoPago, monto, saldoAnterior, saldoNuevo, concepto }) {
+    const nombreCob = `${cobrador.nombres || ''} ${cobrador.apellidos || ''}`.trim().toUpperCase();
+    const usuarioCob = cobrador.usuario || `ID-${cobrador.id}`;
+    const esIngreso = naturaleza === 'INGRESO';
+    const bovTxt = boveda === 'INTERES' ? 'Interés / Utilidad' : 'Capital Operativo';
+
+    const accionTxt = esIngreso
+        ? (boveda === 'INTERES' ? 'REINGRESO DE INTERÉS / UTILIDAD' : 'ENTREGA / FONDEO DE CAJA')
+        : (boveda === 'INTERES' ? 'LIQUIDACIÓN DE INTERÉS / UTILIDAD' : 'RETIRO / LIQUIDACIÓN DE CAJA');
+
+    const tipoCorto = esIngreso
+        ? (boveda === 'INTERES' ? 'REINGRESO INTERÉS' : 'ENTREGA / FONDEO')
+        : (boveda === 'INTERES' ? 'LIQUIDACIÓN INTERÉS' : 'RETIRO / LIQUIDACIÓN');
+
+    const saludoSMS = esIngreso
+        ? (boveda === 'INTERES'
+            ? 'Hola, aquí tienes el respaldo de tu reingreso de utilidad.'
+            : 'Hola, aquí tienes el respaldo de tu entrega de caja.')
+        : (boveda === 'INTERES'
+            ? 'Hola, aquí tienes el respaldo de tu liquidación de utilidad.'
+            : 'Hola, aquí tienes el respaldo de tu retiro de caja.');
+
+    const signoMonto = esIngreso ? '+' : '-';
+    const iconoNuevoSaldo = esIngreso ? '📈' : '📉';
+
+    if (!cobrador.telefono || String(cobrador.telefono).trim() === '') {
+        alert(`✅ Movimiento guardado correctamente.\n\n⚠️ No se envió comprobante porque ${nombreCob} no tiene teléfono registrado.\n💰 Nuevo saldo (${bovTxt}): ${formatearMonedaPersonal(saldoNuevo)}`);
+        return;
+    }
+
+    if (typeof window.elegirCanalComunicacionAlpha !== 'function' || typeof window.enviarComunicacionAlpha !== 'function') {
+        alert(`✅ Movimiento guardado correctamente.\n💰 ${nombreCob} — Nuevo saldo (${bovTxt}): ${formatearMonedaPersonal(saldoNuevo)}`);
+        return;
+    }
+
+    const canalElegido = await window.elegirCanalComunicacionAlpha({
+        titulo: `Comprobante de Caja — ${nombreCob}`,
+        subtitulo: `${accionTxt} • ${formatearMonedaPersonal(monto)} (${metodoPago})`,
+        conImagen: false
+    });
+
+    if (canalElegido === 'ninguno') {
+        if (typeof window.mostrarToastAlpha === 'function') {
+            window.mostrarToastAlpha(`✅ Movimiento registrado (${formatearMonedaPersonal(monto)}). Nuevo saldo: ${formatearMonedaPersonal(saldoNuevo)}`, 'ok');
+        }
+        return;
+    }
+
+ const fechaHora = formatearFechaAlpha(new Date(), ' | ');
+
+    const msjSMS = `=== SISTEMA ALPHA ===\n${fechaHora}\n\n🆔 Usuario: ${usuarioCob}\n🏍️ Cobrador: ${nombreCob}\n\n${saludoSMS}\n\n✅ Tipo: ${tipoCorto}\n📦 Bóveda: ${bovTxt}\n💳 Método: ${metodoPago}\n💰 Monto: ${signoMonto}${formatearMonedaPersonal(monto)}\n📊 Saldo ant.: ${formatearMonedaPersonal(saldoAnterior)}\n${iconoNuevoSaldo} Nuevo saldo: ${formatearMonedaPersonal(saldoNuevo)}\n📝 Detalle: ${concepto}\n👑 Autorizado: GERENCIA (Administración)\n\nConserva este msj. ¡Gracias!\n🚫 POR FAVOR, NO RESPONDER A ESTE MENSAJE.`;
+
+    const msjWA = `🏛️ *SISTEMA ALPHA — COMPROBANTE DE CAJA*\n📅 _${fechaHora}_\n━━━━━━━━━━━━━━━━━━━━\n🆔 *Usuario:* \`${usuarioCob}\`\n🏍️ *Cobrador:* ${nombreCob}\n\n${saludoSMS}\n\n✅ *Tipo:* ${accionTxt}\n📦 *Bóveda:* ${bovTxt}\n💳 *Método:* ${metodoPago}\n💰 *Monto:* *${signoMonto}${formatearMonedaPersonal(monto)}*\n📊 *Saldo Anterior:* ${formatearMonedaPersonal(saldoAnterior)}\n${iconoNuevoSaldo} *NUEVO SALDO:* *${formatearMonedaPersonal(saldoNuevo)}*\n📝 *Detalle:* ${concepto}\n👑 *Autorizado por:* GERENCIA (Administración)\n━━━━━━━━━━━━━━━━━━━━\n📌 _Conserve este comprobante como respaldo de su arqueo de caja._\n🙏 ¡Gracias por su gestión!\n\n🚫 _Mensaje automático — Por favor no responder._`;
+
+    try {
+        await window.enviarComunicacionAlpha({
+            canal: canalElegido,
+            telefono: String(cobrador.telefono).trim(),
+            nombreCliente: nombreCob,
+            mensajeSMS: msjSMS,
+            mensajeWA: msjWA,
+            copiaGerenteSMS: true,
+            etiquetaCopiaGerente: `[CAJA ${naturaleza} - ${nombreCob}]`
+        });
+    } catch (err) {
+        console.error('Error enviando comprobante de caja:', err);
     }
 }
