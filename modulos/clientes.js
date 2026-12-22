@@ -301,17 +301,22 @@ async function registrarCliente() {
 
             if (canalElegido !== 'ninguno') {
                 try {
-                    const msjBienvenidaSMS = `=== SISTEMA ALPHA ===\n${fechaHoraSMS}\n\n🆔 ${codigoUnico}\n\nHola ${nombreCompleto}, tu registro ha sido exitoso.\n\nA partir de ahora podras acceder a nuestra linea de creditos.\n\nConserva este msj. ¡Gracias!\n🚫 POR FAVOR, NO RESPONDER A ESTE MENSAJE.`;
+                    const autorRegistroSMS = esCobrador ? nombreOperador : 'GERENCIA (Administración)';
+                    const autorRegistroWA = esCobrador
+                        ? `\n🏍️ *Registrado por:* ${nombreOperador}`
+                        : `\n👑 *Registrado por:* GERENCIA (Administración)`;
+
+                    const msjBienvenidaSMS = `=== SISTEMA ALPHA ===\n${fechaHoraSMS}\n\n🆔 ${codigoUnico}\n\nHola ${nombreCompleto}, tu registro ha sido exitoso.\nRegistrado por: ${autorRegistroSMS}\n\nA partir de ahora podras acceder a nuestra linea de creditos.\n\nConserva este msj. ¡Gracias!\n🚫 POR FAVOR, NO RESPONDER A ESTE MENSAJE.`;
 
                     const notaAfilWA = !esCobrador
                         ? (cobrarAfiliacion ? `\n💰 *Afiliación:* $1.00 (Cancelado)` : `\n🎁 *Afiliación:* Cortesía sin costo`)
-                        : `\n🏍️ *Gestor Asignado:* ${nombreOperador}`;
+                        : '';
 
-                    const msjBienvenidaWA = `🏛️ *SISTEMA ALPHA — BIENVENIDO*\n📅 _${fechaHoraSMS}_\n━━━━━━━━━━━━━━━━━━━━\n🆔 *Código Cliente:* \`${codigoUnico}\`\n👤 *Titular:* ${nombreCompleto}\n\n🎉 *¡REGISTRO EXITOSO!*\nLe damos la más cordial bienvenida. Su ficha ya está activa y a partir de ahora puede acceder a nuestra línea de créditos.\n\n⭐ *Categoría:* ${nivel}\n🔢 *Cupo Activo:* Hasta ${limite_creditos} crédito(s)${notaAfilWA}\n━━━━━━━━━━━━━━━━━━━━\n📌 _Conserve su código de cliente para futuras gestiones._\n🙏 ¡Gracias por su confianza!\n\n🚫 _Mensaje automático — Por favor no responder._`;
+                    const msjBienvenidaWA = `🏛️ *SISTEMA ALPHA — BIENVENIDO*\n📅 _${fechaHoraSMS}_\n━━━━━━━━━━━━━━━━━━━━\n🆔 *Código Cliente:* \`${codigoUnico}\`\n👤 *Titular:* ${nombreCompleto}\n\n🎉 *¡REGISTRO EXITOSO!*\nLe damos la más cordial bienvenida. Su ficha ya está activa y a partir de ahora puede acceder a nuestra línea de créditos.\n\n⭐ *Categoría:* ${nivel}\n🔢 *Cupo Activo:* Hasta ${limite_creditos} crédito(s)${notaAfilWA}${autorRegistroWA}\n━━━━━━━━━━━━━━━━━━━━\n📌 _Conserve su código de cliente para futuras gestiones._\n🙏 ¡Gracias por su confianza!\n\n🚫 _Mensaje automático — Por favor no responder._`;
 
                     const etiquetaCopia = esCobrador
                         ? `[COPIA NUEVO - ${nombreOperador}] ${codigoUnico}`
-                        : `[COPIA NUEVO] ${codigoUnico}`;
+                        : `[COPIA NUEVO - GERENCIA] ${codigoUnico}`;
 
                     if (typeof window.enviarComunicacionAlpha === 'function') {
                         await window.enviarComunicacionAlpha({
@@ -329,20 +334,20 @@ async function registrarCliente() {
                             await enviarSMSAutomatico(numeroGerente, `${etiquetaCopia}\n\n${msjBienvenidaSMS}`);
                         }
                     }
-                } catch (errorEnvio) { console.error("Error envío bienvenida:", errorEnvio); }
-            } else if (typeof window.mostrarToastAlpha === 'function') {
-                window.mostrarToastAlpha(
+                    } catch (errorEnvio) { console.error("Error envío bienvenida:", errorEnvio); }
+                     } else if (typeof window.mostrarToastAlpha === 'function') {
+                     window.mostrarToastAlpha(
                     cobrarAfiliacion
                         ? `✅ ${codigoUnico} guardado y $1.00 cobrado.`
                         : `✅ ${codigoUnico} guardado correctamente.`,
                     'ok'
-                );
-            } else {
-                alert(cobrarAfiliacion ? `✅ ¡${codigoUnico} guardado y $1.00 cobrado!` : `✅ ¡${codigoUnico} guardado correctamente!`);
-            }
+                 );
+                    } else {
+                 alert(cobrarAfiliacion ? `✅ ¡${codigoUnico} guardado y $1.00 cobrado!` : `✅ ¡${codigoUnico} guardado correctamente!`);
+                    }
 
-            if (typeof limpiarFormularioClientes === 'function') limpiarFormularioClientes();
-            if (typeof cargarClientes === 'function') cargarClientes();
+                    if (typeof limpiarFormularioClientes === 'function') limpiarFormularioClientes();
+                    if (typeof cargarClientes === 'function') cargarClientes();
         }
 
     } else {
@@ -389,17 +394,22 @@ async function registrarCliente() {
 
             if (canalElegido !== 'ninguno') {
                 try {
-                    const msjActualizacionSMS = `=== SISTEMA ALPHA ===\n${fechaHoraSMS}\n\n🆔 ${codigoUnico}\n\nHola ${nombreCompleto}, tus datos han sido actualizados exitosamente en nuestro sistema.\n\nConserva este msj. ¡Gracias!\n🚫 POR FAVOR, NO RESPONDER A ESTE MENSAJE.`;
+                    const autorEdicionSMS = esCobrador ? nombreOperador : 'GERENCIA (Administración)';
+                    const autorEdicionWA = esCobrador
+                        ? `\n🏍️ *Actualizado por:* ${nombreOperador}`
+                        : `\n👑 *Actualizado por:* GERENCIA (Administración)`;
+
+                    const msjActualizacionSMS = `=== SISTEMA ALPHA ===\n${fechaHoraSMS}\n\n🆔 ${codigoUnico}\n\nHola ${nombreCompleto}, tus datos han sido actualizados exitosamente en nuestro sistema.\nActualizado por: ${autorEdicionSMS}\n\nConserva este msj. ¡Gracias!\n🚫 POR FAVOR, NO RESPONDER A ESTE MENSAJE.`;
 
                     const notaCostoWA = !esCobrador
                         ? (cobrarEdicion ? `\n💰 *Cargo por gestión:* $0.50 (Cancelado)` : `\n🎁 *Actualización:* Sin costo`)
-                        : `\n🏍️ *Actualizado por:* ${nombreOperador}`;
+                        : '';
 
-                    const msjActualizacionWA = `🏛️ *SISTEMA ALPHA — ACTUALIZACIÓN DE FICHA*\n📅 _${fechaHoraSMS}_\n━━━━━━━━━━━━━━━━━━━━\n🆔 *Código Cliente:* \`${codigoUnico}\`\n👤 *Titular:* ${nombreCompleto}\n\n✏️ *DATOS ACTUALIZADOS EXITOSAMENTE*\nLe confirmamos que la información de su perfil ha sido renovada correctamente en nuestra base de datos.\n\n📍 *Sector / Ruta:* ${sector} (${ruta})\n⭐ *Categoría:* ${nivel}${notaCostoWA}\n━━━━━━━━━━━━━━━━━━━━\n🛡️ _Su cuenta y documentación se mantienen al día._\n🙏 ¡Gracias por su confianza!\n\n🚫 _Mensaje automático — Por favor no responder._`;
+                    const msjActualizacionWA = `🏛️ *SISTEMA ALPHA — ACTUALIZACIÓN DE FICHA*\n📅 _${fechaHoraSMS}_\n━━━━━━━━━━━━━━━━━━━━\n🆔 *Código Cliente:* \`${codigoUnico}\`\n👤 *Titular:* ${nombreCompleto}\n\n✏️ *DATOS ACTUALIZADOS EXITOSAMENTE*\nLe confirmamos que la información de su perfil ha sido renovada correctamente en nuestra base de datos.\n\n📍 *Sector / Ruta:* ${sector} (${ruta})\n⭐ *Categoría:* ${nivel}${notaCostoWA}${autorEdicionWA}\n━━━━━━━━━━━━━━━━━━━━\n🛡️ _Su cuenta y documentación se mantienen al día._\n🙏 ¡Gracias por su confianza!\n\n🚫 _Mensaje automático — Por favor no responder._`;
 
                     const etiquetaCopia = esCobrador
                         ? `[COPIA EDICIÓN - ${nombreOperador}] ${codigoUnico}`
-                        : `[COPIA EDICIÓN] ${codigoUnico}`;
+                        : `[COPIA EDICIÓN - GERENCIA] ${codigoUnico}`;
 
                     if (typeof window.enviarComunicacionAlpha === 'function') {
                         await window.enviarComunicacionAlpha({
