@@ -15,6 +15,40 @@ function getDbAuth() {
     return window.supabaseClient || supabaseClient;
 }
 
+function formatearMonedaAuth(val) {
+    const num = Math.round((parseFloat(val) || 0) * 100) / 100;
+    return '$' + num.toLocaleString('en-US', {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2
+    });
+}
+
+function escaparHtmlAuth(texto) {
+    return String(texto ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+function formatearFechaAuthAlpha(fechaInput, incluirHora = true) {
+    const f = fechaInput ? new Date(fechaInput) : new Date();
+    if (isNaN(f.getTime())) return String(fechaInput || '');
+    const dias = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
+    const meses = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+    const diaSem = dias[f.getDay()];
+    const diaNum = String(f.getDate()).padStart(2, '0');
+    const mesTxt = meses[f.getMonth()];
+    const anio2 = String(f.getFullYear()).slice(-2);
+    if (!incluirHora) return `${diaSem} ${diaNum}/${mesTxt}/${anio2}`;
+    const horas24 = f.getHours();
+    const sufijo = horas24 >= 12 ? 'pm' : 'am';
+    const hora12 = horas24 % 12 || 12;
+    const min = String(f.getMinutes()).padStart(2, '0');
+    return `${diaSem} ${diaNum}/${mesTxt}/${anio2} ${hora12}:${min} ${sufijo}`;
+}
+
 // =========================================================================
 // 🎨 ESTILO CON MÁXIMA PRIORIDAD (!important) PARA GANARLE A styles.css
 // =========================================================================
@@ -500,17 +534,23 @@ async function cargarDashboardAisladoPorRol(sesion) {
 
     cont.innerHTML = `<div style="text-align: center; padding: 40px; color: #64748b; font-weight: bold;">⏳ Cargando tu panel personal...</div>`;
 
-    const fechaHoyTexto = new Date().toLocaleDateString('es-EC', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+    const fechaHoyTexto = formatearFechaAuthAlpha(new Date(), false);
     const fechaHoyISO = new Date().toLocaleDateString('en-CA'); // YYYY-MM-DD local
     const db = getDbAuth();
 
     try {
         if (sesion.rol === 'cobrador') {
-            const [resCli, resCred, resPagos] = await Promise.all([
+            const [resPerfil, resCajaHist, resCli, resCred, resPagos] = await Promise.all([
+                db.from('personal').select('saldo_caja, saldo_interes').eq('id', sesion.id).maybeSingle(),
+                db.from('historial_caja_cobradores').select('*').eq('cobrador_id', sesion.id).order('created_at', { ascending: false }).limit(15),
                 db.from('clientes').select('id, nombres, apellidos, cedula, sector').eq('cobrador_id', sesion.id),
                 db.from('creditos').select('*').eq('cobrador_id', sesion.id).in('estado', ['activo', 'congelado']),
                 db.from('historial_pagos').select('*').eq('cobrador_id', sesion.id)
             ]);
+
+            const saldoCajaDisponible = parseFloat(resPerfil.data?.saldo_caja || 0) || 0;
+            const saldoInteresRuta = parseFloat(resPerfil.data?.saldo_interes || 0) || 0;
+            const historialCaja = resCajaHist.data || [];
 
             const misClientes = resCli.data || [];
             const misCreditos = resCred.data || [];
@@ -525,8 +565,9 @@ async function cargarDashboardAisladoPorRol(sesion) {
 
             const filasRuta = misCreditos.length === 0
                 ? `<div style="text-align: center; padding: 30px; color: #64748b; background: #f8fafc; border-radius: 8px; border: 1px dashed #cbd5e1;">
-                        🏍️ Todavía no tienes clientes asignados en tu ruta.<br>
-                        <small>Puedes registrar nuevos clientes en tu ruta o esperar a que Gerencia te asigne cartera.</small>
+                        ${misClientes.length === 0
+                            ? '🏍️ Todavía no tienes clientes asignados en tu ruta.<br><small>Puedes registrar nuevos clientes en tu ruta o esperar a que Gerencia te asigne cartera.</small>'
+                            : `🏍️ Tienes <strong>${misClientes.length} cliente(s)</strong> en tu ruta, pero todavía no tienes créditos activos.<br><small>Puedes emitir un crédito nuevo utilizando tu caja disponible.</small>`}
                    </div>`
                 : misCreditos.map(cr => {
                     const cli = misClientes.find(x => x.id == cr.cliente_id);
@@ -534,26 +575,86 @@ async function cargarDashboardAisladoPorRol(sesion) {
                     return `
                         <div style="display: flex; justify-content: space-between; align-items: center; padding: 12px 15px; background: #f8fafc; border: 1px solid #e2e8f0; border-left: 4px solid #059669; border-radius: 8px;">
                             <div>
-                                <div style="font-weight: 900; color: #0f172a;">👤 ${nom}</div>
-                                <div style="font-size: 12px; color: #64748b;">Crédito #${cr.id} • Cuota: $${(parseFloat(cr.valor_cuota) || 0).toFixed(2)}</div>
+                                <div style="font-weight: 900; color: #0f172a;">👤 ${escaparHtmlAuth(nom)}</div>
+                                <div style="font-size: 12px; color: #64748b;">Crédito #${cr.id} • Cuota: ${formatearMonedaAuth(cr.valor_cuota)}</div>
                             </div>
                             <div style="text-align: right;">
                                 <div style="font-size: 11px; color: #64748b;">Saldo Pendiente</div>
-                                <div style="font-weight: 900; color: #dc2626; font-size: 15px;">$${(parseFloat(cr.saldo_pendiente) || 0).toFixed(2)}</div>
+                                <div style="font-weight: 900; color: #dc2626; font-size: 15px;">${formatearMonedaAuth(cr.saldo_pendiente)}</div>
+                            </div>
+                        </div>
+                    `;
+                }).join('');
+
+            const filasMovCaja = historialCaja.length === 0
+                ? `<div style="text-align: center; padding: 22px; color: #64748b; background: #f8fafc; border-radius: 8px; border: 1px dashed #cbd5e1; font-size: 13px;">
+                        Aún no tienes movimientos registrados en tu caja.
+                   </div>`
+                : historialCaja.map(m => {
+                    const esIngreso = m.naturaleza === 'INGRESO';
+                    const colorMonto = esIngreso ? '#15803d' : '#b91c1c';
+                    const signoTxt = esIngreso ? '+' : '-';
+                    const badgeBov = m.boveda === 'INTERES'
+                        ? '<span style="background:#fef3c7; color:#b45309; padding:2px 7px; border-radius:8px; font-size:10px; font-weight:800;">INTERÉS</span>'
+                        : '<span style="background:#dcfce7; color:#15803d; padding:2px 7px; border-radius:8px; font-size:10px; font-weight:800;">CAPITAL</span>';
+                    const badgeMet = m.metodo_pago === 'TRANSFERENCIA'
+                        ? '<span style="background:#dbeafe; color:#1d4ed8; padding:2px 7px; border-radius:8px; font-size:10px; font-weight:800;">TRANSFERENCIA</span>'
+                        : '<span style="background:#f1f5f9; color:#334155; padding:2px 7px; border-radius:8px; font-size:10px; font-weight:800;">EFECTIVO</span>';
+                    const fechaFmt = formatearFechaAuthAlpha(m.created_at, true);
+
+                    return `
+                        <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; padding: 10px 14px; background: #f8fafc; border: 1px solid #e2e8f0; border-left: 4px solid ${esIngreso ? '#10b981' : '#ef4444'}; border-radius: 8px;">
+                            <div style="flex: 1; min-width: 210px;">
+                                <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 3px;">
+                                    ${badgeBov} ${badgeMet}
+                                    <strong style="font-size: 12px; color: #0f172a;">${escaparHtmlAuth(m.tipo || '')}</strong>
+                                </div>
+                                <div style="font-size: 12px; color: #334155;">${escaparHtmlAuth(m.concepto || 'Movimiento de caja')}</div>
+                                <div style="font-size: 11px; color: #64748b; margin-top: 2px;">📅 ${fechaFmt} • 👤 ${escaparHtmlAuth(m.realizado_por || 'GERENCIA')}</div>
+                            </div>
+                            <div style="text-align: right; min-width: 120px;">
+                                <div style="font-size: 15px; font-weight: 900; color: ${colorMonto};">${signoTxt}${formatearMonedaAuth(m.monto)}</div>
+                                <div style="font-size: 10px; color: #64748b;">${formatearMonedaAuth(m.saldo_anterior)} → <strong>${formatearMonedaAuth(m.saldo_nuevo)}</strong></div>
                             </div>
                         </div>
                     `;
                 }).join('');
 
             cont.innerHTML = `
-                <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 15px; background: white; padding: 22px 25px; border-radius: 12px; box-shadow: 0 4px 6px rgba(0,0,0,0.05); margin-bottom: 22px; border-left: 8px solid #059669;">
+                <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 15px; background: white; padding: 22px 25px; border-radius: 12px; box-shadow: 0 4px 6px rgba(0,0,0,0.05); margin-bottom: 20px; border-left: 8px solid #059669;">
                     <div>
-                        <h1 style="margin: 0; color: #0f172a; font-size: 24px; font-weight: 900;">¡Buena ruta, ${sesion.nombres}! 🏍️</h1>
-                        <p style="margin: 5px 0 0 0; color: #64748b; font-size: 14px; text-transform: capitalize;">${fechaHoyTexto}</p>
+                        <h1 style="margin: 0; color: #0f172a; font-size: 24px; font-weight: 900;">¡Buena ruta, ${escaparHtmlAuth(sesion.nombres)}! 🏍️</h1>
+                        <p style="margin: 5px 0 0 0; color: #64748b; font-size: 14px;">${fechaHoyTexto}</p>
                     </div>
-                    <span style="background: #fef08a; color: #854d0e; padding: 8px 16px; border-radius: 20px; font-weight: bold; font-size: 14px; border: 1px dashed #ca8a04;">
-                        🎯 Mi Meta de Cobro Hoy: <strong>$${metaHoy.toFixed(2)}</strong>
-                    </span>
+                    <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+                        <span style="background: #fef08a; color: #854d0e; padding: 8px 16px; border-radius: 20px; font-weight: bold; font-size: 14px; border: 1px dashed #ca8a04;">
+                            🎯 Mi Meta de Cobro Hoy: <strong>${formatearMonedaAuth(metaHoy)}</strong>
+                        </span>
+                        <button onclick="cargarDashboardAisladoPorRol(window.sesionAlpha)" style="padding: 8px 14px; background: #0f172a; color: white; border: none; border-radius: 8px; font-size: 12px; font-weight: bold; cursor: pointer;">
+                            🔄 Actualizar
+                        </button>
+                    </div>
+                </div>
+
+                <!-- BÓVEDA PERSONAL DEL COBRADOR (SOLO LECTURA — FONDEADA POR GERENCIA) -->
+                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; margin-bottom: 20px;">
+                    <div style="background: linear-gradient(135deg, #0f172a, #1e293b); color: white; padding: 20px 22px; border-radius: 12px; border-left: 6px solid #10b981; box-shadow: 0 6px 14px rgba(15,23,42,0.18);">
+                        <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;">
+                            <span style="font-size: 11px; font-weight: 800; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.5px;">💵 Mi Caja Disponible (Para Prestar)</span>
+                            <span style="background: rgba(16,185,129,0.18); color: #6ee7b7; border: 1px solid rgba(16,185,129,0.4); padding: 2px 8px; border-radius: 12px; font-size: 10px; font-weight: 800;">🔒 Solo lectura</span>
+                        </div>
+                        <div style="font-size: 32px; font-weight: 900; color: #4ade80; margin-top: 8px;">${formatearMonedaAuth(saldoCajaDisponible)}</div>
+                        <div style="font-size: 11px; color: #cbd5e1; margin-top: 6px;">Fondo asignado y controlado exclusivamente por Gerencia.</div>
+                    </div>
+
+                    <div style="background: linear-gradient(135deg, #0f172a, #1e293b); color: white; padding: 20px 22px; border-radius: 12px; border-left: 6px solid #f59e0b; box-shadow: 0 6px 14px rgba(15,23,42,0.18);">
+                        <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;">
+                            <span style="font-size: 11px; font-weight: 800; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.5px;">📈 Interés / Utilidad de Mi Ruta</span>
+                            <span style="background: rgba(245,158,11,0.18); color: #fcd34d; border: 1px solid rgba(245,158,11,0.4); padding: 2px 8px; border-radius: 12px; font-size: 10px; font-weight: 800;">🔒 Solo lectura</span>
+                        </div>
+                        <div style="font-size: 32px; font-weight: 900; color: #fbbf24; margin-top: 8px;">${formatearMonedaAuth(saldoInteresRuta)}</div>
+                        <div style="font-size: 11px; color: #cbd5e1; margin-top: 6px;">Ganancia acumulada separada del capital para rendición de caja.</div>
+                    </div>
                 </div>
 
                 <div style="display: flex; gap: 18px; margin-bottom: 22px; flex-wrap: wrap;">
@@ -576,21 +677,32 @@ async function cargarDashboardAisladoPorRol(sesion) {
                     </div>
                     <div style="background: white; padding: 20px; border-radius: 12px; border-bottom: 5px solid #10b981; box-shadow: 0 4px 6px rgba(0,0,0,0.05);">
                         <div style="color: #64748b; font-size: 12px; font-weight: 900; text-transform: uppercase;">💵 Recaudado Hoy (Mío)</div>
-                        <div style="font-size: 28px; font-weight: 900; color: #059669; margin-top: 6px;">$${recaudadoHoy.toFixed(2)}</div>
+                        <div style="font-size: 28px; font-weight: 900; color: #059669; margin-top: 6px;">${formatearMonedaAuth(recaudadoHoy)}</div>
                     </div>
                     <div style="background: white; padding: 20px; border-radius: 12px; border-bottom: 5px solid #8b5cf6; box-shadow: 0 4px 6px rgba(0,0,0,0.05);">
                         <div style="color: #64748b; font-size: 12px; font-weight: 900; text-transform: uppercase;">💼 Saldo en Mi Ruta</div>
-                        <div style="font-size: 28px; font-weight: 900; color: #1e293b; margin-top: 6px;">$${saldoCartera.toFixed(2)}</div>
+                        <div style="font-size: 28px; font-weight: 900; color: #1e293b; margin-top: 6px;">${formatearMonedaAuth(saldoCartera)}</div>
                     </div>
                 </div>
 
-                <div style="background: white; border: 1px solid #a7f3d0; border-top: 5px solid #059669; border-radius: 12px; padding: 20px; box-shadow: 0 4px 6px rgba(0,0,0,0.05);">
+                <div style="background: white; border: 1px solid #a7f3d0; border-top: 5px solid #059669; border-radius: 12px; padding: 20px; box-shadow: 0 4px 6px rgba(0,0,0,0.05); margin-bottom: 22px;">
                     <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px;">
                         <h3 style="margin: 0; color: #047857; font-size: 16px;">🗺️ Mi Cartera Activa de Cobro</h3>
                         <span style="background: #d1fae5; color: #059669; padding: 4px 12px; border-radius: 12px; font-size: 12px; font-weight: bold;">${misCreditos.length} Crédito(s)</span>
                     </div>
                     <div style="display: flex; flex-direction: column; gap: 10px;">
                         ${filasRuta}
+                    </div>
+                </div>
+
+                <!-- BITÁCORA DE CAJA DEL COBRADOR (SOLO LECTURA) -->
+                <div style="background: white; border: 1px solid #cbd5e1; border-top: 5px solid #0f172a; border-radius: 12px; padding: 20px; box-shadow: 0 4px 6px rgba(0,0,0,0.05);">
+                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px; flex-wrap: wrap; gap: 8px;">
+                        <h3 style="margin: 0; color: #0f172a; font-size: 16px;">📜 Últimos Movimientos de Mi Caja</h3>
+                        <span style="background: #f1f5f9; color: #475569; padding: 4px 12px; border-radius: 12px; font-size: 12px; font-weight: bold;">${historialCaja.length} Reciente(s)</span>
+                    </div>
+                    <div style="display: flex; flex-direction: column; gap: 8px;">
+                        ${filasMovCaja}
                     </div>
                 </div>
             `;
@@ -600,7 +712,7 @@ async function cargarDashboardAisladoPorRol(sesion) {
         // SUPERVISOR AUDITOR: SOLO SUS COBRADORES ASIGNADOS
         const { data: misCobradores } = await db
             .from('personal')
-            .select('id, nombres, apellidos, telefono, usuario, estado')
+            .select('id, nombres, apellidos, telefono, usuario, estado, saldo_caja, saldo_interes')
             .eq('rol', 'cobrador')
             .eq('supervisor_id', sesion.id)
             .eq('estado', 'activo');
@@ -644,14 +756,16 @@ async function cargarDashboardAisladoPorRol(sesion) {
                 return `
                     <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; padding: 14px 16px; background: #f8fafc; border: 1px solid #e2e8f0; border-left: 5px solid #0284c7; border-radius: 8px;">
                         <div>
-                            <div style="font-weight: 900; color: #0f172a; font-size: 15px;">🏍️ ${cob.nombres} ${cob.apellidos}</div>
-                            <div style="font-size: 12px; color: #64748b;">Usuario: <strong>${cob.usuario}</strong> • Tel: ${cob.telefono || 'S/N'}</div>
+                            <div style="font-weight: 900; color: #0f172a; font-size: 15px;">🏍️ ${escaparHtmlAuth(cob.nombres)} ${escaparHtmlAuth(cob.apellidos)}</div>
+                            <div style="font-size: 12px; color: #64748b;">Usuario: <strong>${escaparHtmlAuth(cob.usuario)}</strong> • Tel: ${escaparHtmlAuth(cob.telefono || 'S/N')}</div>
                         </div>
-                        <div style="display: flex; gap: 10px; flex-wrap: wrap; font-size: 12px;">
+                        <div style="display: flex; gap: 8px; flex-wrap: wrap; font-size: 12px;">
+                            <span style="background: #0f172a; color: #4ade80; padding: 5px 10px; border-radius: 6px; font-weight: bold;">💵 Caja: ${formatearMonedaAuth(cob.saldo_caja)}</span>
+                            <span style="background: #0f172a; color: #fbbf24; padding: 5px 10px; border-radius: 6px; font-weight: bold;">📈 Interés: ${formatearMonedaAuth(cob.saldo_interes)}</span>
                             <span style="background: white; border: 1px solid #cbd5e1; padding: 5px 10px; border-radius: 6px;">👥 Clientes: <strong>${nCli}</strong></span>
                             <span style="background: #eff6ff; border: 1px solid #bfdbfe; padding: 5px 10px; border-radius: 6px; color: #1d4ed8;">💳 Activos: <strong>${credsCob.length}</strong></span>
-                            <span style="background: #fef9c3; border: 1px solid #fde047; padding: 5px 10px; border-radius: 6px; color: #854d0e;">🎯 Meta: <strong>$${metaCob.toFixed(2)}</strong></span>
-                            <span style="background: #dcfce7; border: 1px solid #86efac; padding: 5px 10px; border-radius: 6px; color: #15803d;">💵 Hoy: <strong>$${recCob.toFixed(2)}</strong></span>
+                            <span style="background: #fef9c3; border: 1px solid #fde047; padding: 5px 10px; border-radius: 6px; color: #854d0e;">🎯 Meta: <strong>${formatearMonedaAuth(metaCob)}</strong></span>
+                            <span style="background: #dcfce7; border: 1px solid #86efac; padding: 5px 10px; border-radius: 6px; color: #15803d;">💵 Hoy: <strong>${formatearMonedaAuth(recCob)}</strong></span>
                         </div>
                     </div>
                 `;
@@ -660,11 +774,11 @@ async function cargarDashboardAisladoPorRol(sesion) {
         cont.innerHTML = `
             <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 15px; background: white; padding: 22px 25px; border-radius: 12px; box-shadow: 0 4px 6px rgba(0,0,0,0.05); margin-bottom: 22px; border-left: 8px solid #0284c7;">
                 <div>
-                    <h1 style="margin: 0; color: #0f172a; font-size: 24px; font-weight: 900;">¡Bienvenido, Supervisor ${sesion.nombres}! 👔</h1>
-                    <p style="margin: 5px 0 0 0; color: #64748b; font-size: 14px; text-transform: capitalize;">${fechaHoyTexto}</p>
+                    <h1 style="margin: 0; color: #0f172a; font-size: 24px; font-weight: 900;">¡Bienvenido, Supervisor ${escaparHtmlAuth(sesion.nombres)}! 👔</h1>
+                    <p style="margin: 5px 0 0 0; color: #64748b; font-size: 14px;">${fechaHoyTexto}</p>
                 </div>
                 <span style="background: #e0f2fe; color: #0369a1; padding: 8px 16px; border-radius: 20px; font-weight: bold; font-size: 13px; border: 1px solid #7dd3fc;">
-                    🛡️ Auditoría de Equipo • Meta Hoy: <strong>$${metaEquipoHoy.toFixed(2)}</strong>
+                    🛡️ Auditoría de Equipo • Meta Hoy: <strong>${formatearMonedaAuth(metaEquipoHoy)}</strong>
                 </span>
             </div>
 
@@ -683,7 +797,7 @@ async function cargarDashboardAisladoPorRol(sesion) {
                 </div>
                 <div style="background: white; padding: 20px; border-radius: 12px; border-bottom: 5px solid #10b981; box-shadow: 0 4px 6px rgba(0,0,0,0.05);">
                     <div style="color: #64748b; font-size: 12px; font-weight: 900; text-transform: uppercase;">💵 Recaudado Hoy (Equipo)</div>
-                    <div style="font-size: 28px; font-weight: 900; color: #059669; margin-top: 6px;">$${recaudadoEquipoHoy.toFixed(2)}</div>
+                    <div style="font-size: 28px; font-weight: 900; color: #059669; margin-top: 6px;">${formatearMonedaAuth(recaudadoEquipoHoy)}</div>
                 </div>
             </div>
 
@@ -698,9 +812,10 @@ async function cargarDashboardAisladoPorRol(sesion) {
             </div>
         `;
     } catch (err) {
-        cont.innerHTML = `<div style="padding: 20px; color: #b91c1c; background: #fee2e2; border-radius: 8px;">❌ Error cargando panel del rol: ${err.message}</div>`;
+        cont.innerHTML = `<div style="padding: 20px; color: #b91c1c; background: #fee2e2; border-radius: 8px;">❌ Error cargando panel del rol: ${escaparHtmlAuth(err.message)}</div>`;
     }
 }
+window.cargarDashboardAisladoPorRol = cargarDashboardAisladoPorRol;
 
 window.cerrarSesionAlpha = async function() {
     if (!confirm('¿Deseas cerrar tu sesión actual y salir al inicio de sesión?')) return;
