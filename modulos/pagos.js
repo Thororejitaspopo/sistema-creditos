@@ -1,6 +1,6 @@
-// aqui empieza el modulo registrar pago 
-
-// aqui termina el modulo registrar pago
+// =========================================================================
+// 💰 SISTEMA ALPHA — MÓDULO REGISTRAR PAGO (AISLADO POR ROLES Y CAJA PROPIA)
+// =========================================================================
 
 // =========================================================================
 // 🌟 SISTEMA DE PAGINACIÓN DE ABONOS (VARIABLES GLOBALES)
@@ -9,41 +9,121 @@ let abonosClienteActual = []; // Memoria temporal para los abonos del cliente
 let paginaActualAbonos = 1;
 const ABONOS_POR_PAGINA = 4;  // Límite exacto de abonos que pediste
 
-
 // =========================================================================
 // 🌐 RECAUDACIÓN AVANZADA: VARIABLES DE CONTROL GLOBAL
 // =========================================================================
 let creditoSeleccionadoCobro = null;
 let interesYaPagado = 0;
 let interesTotalPactado = 0;
+let procesandoCobroAlpha = false;
+
+function getDbPagos() {
+    return window.supabaseClient || supabaseClient;
+}
+
+function esCobradorPagosAlpha() {
+    return Boolean(window.sesionAlpha && window.sesionAlpha.rol === 'cobrador' && window.sesionAlpha.id);
+}
+
+function esGerentePagosAlpha() {
+    return Boolean(window.sesionAlpha && window.sesionAlpha.rol === 'gerente');
+}
+
+function redondearMonedaPago(val) {
+    return Math.round((parseFloat(val) || 0) * 100) / 100;
+}
+
+function formatearFechaPagoAlpha(fechaInput, separador = ' | ', incluirSegundos = false) {
+    let f = fechaInput ? new Date(fechaInput) : new Date();
+    if (isNaN(f.getTime()) && typeof fechaInput === 'string') {
+        f = new Date(fechaInput.replace(/-/g, '/').replace('T', ' ').split('.')[0]);
+    }
+    if (isNaN(f.getTime())) return String(fechaInput || 'N/A');
+
+    const dias = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
+    const meses = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+
+    const diaSem = dias[f.getDay()];
+    const diaNum = String(f.getDate()).padStart(2, '0');
+    const mesTxt = meses[f.getMonth()];
+    const anio2 = String(f.getFullYear()).slice(-2);
+
+    const horas24 = f.getHours();
+    const sufijo = horas24 >= 12 ? 'pm' : 'am';
+    const hora12 = horas24 % 12 || 12;
+    const min = String(f.getMinutes()).padStart(2, '0');
+    const seg = String(f.getSeconds()).padStart(2, '0');
+
+    const horaTxt = incluirSegundos ? `${hora12}:${min}:${seg} ${sufijo}` : `${hora12}:${min} ${sufijo}`;
+    return `${diaSem} ${diaNum}/${mesTxt}/${anio2}${separador}${horaTxt}`;
+}
+
+function obtenerFirmaCobroPagosAlpha() {
+    if (esCobradorPagosAlpha()) {
+        const nombreCob = `${window.sesionAlpha.nombres || ''} ${window.sesionAlpha.apellidos || ''}`.trim().toUpperCase() || window.sesionAlpha.usuario || 'COBRADOR';
+        return {
+            esCobrador: true,
+            cobradorId: window.sesionAlpha.id,
+            nombreCobrador: nombreCob,
+            icono: '🏍️',
+            etiquetaFirma: `COBRADOR - ${nombreCob}`,
+            usuarioRegistro: `COBRADOR: ${nombreCob}`,
+            etiquetaCopia: `COBRADOR: ${nombreCob}`
+        };
+    }
+    return {
+        esCobrador: false,
+        cobradorId: null,
+        nombreCobrador: 'GERENCIA',
+        icono: '👑',
+        etiquetaFirma: 'GERENCIA (Administración)',
+        usuarioRegistro: 'GERENCIA (Administración)',
+        etiquetaCopia: 'GERENCIA'
+    };
+}
 
 // =========================================================================
-// 📍 MOTOR DE FILTRADO DE CLIENTES POR SECTOR
+// 📍 MOTOR DE FILTRADO DE CLIENTES POR SECTOR (AISLADO POR GAVETA)
 // =========================================================================
 async function cargarDropdownClientes() {
-    const sectorSeleccionado = document.getElementById('filtro-sector-recaudacion').value;
+    const dropSector = document.getElementById('filtro-sector-recaudacion');
     const dropdown = document.getElementById('selector-cliente-recaudacion');
-    
+    if (!dropdown) return;
+
+    if (!window.sesionAlpha) {
+        dropdown.innerHTML = '<option value="">-- Seleccione un cliente --</option>';
+        return;
+    }
+
+    const sectorSeleccionado = dropSector ? dropSector.value : '';
     dropdown.innerHTML = '<option value="">⏳ Buscando clientes en ruta...</option>';
 
     try {
-        const { data: creditos, error } = await supabaseClient
+        const db = getDbPagos();
+        let consulta = db
             .from('creditos')
-            .select(`id, clientes (nombres, apellidos, cedula, sector)`)
-            .eq('estado', 'activo');
+            .select(`id, cobrador_id, clientes (nombres, apellidos, cedula, sector)`)
+            .in('estado', ['activo', 'congelado']);
 
+        if (esCobradorPagosAlpha()) {
+            consulta = consulta.eq('cobrador_id', window.sesionAlpha.id);
+        } else {
+            consulta = consulta.is('cobrador_id', null);
+        }
+
+        const { data: creditos, error } = await consulta;
         if (error) throw error;
 
         let clientesUnicos = new Map();
 
-        creditos.forEach(c => {
+        (creditos || []).forEach(c => {
             const cli = c.clientes || {};
-            const sectorCliente = cli.sector || ''; 
+            const sectorCliente = cli.sector || '';
 
             if (!sectorSeleccionado || sectorCliente.includes(sectorSeleccionado)) {
                 const nombreCompleto = `${cli.nombres || ''} ${cli.apellidos || ''}`.trim().toUpperCase();
                 const cedula = cli.cedula || 'S/N';
-                
+
                 if (!clientesUnicos.has(cedula)) {
                     clientesUnicos.set(cedula, { nombre: nombreCompleto, cedula: cedula });
                 }
@@ -51,7 +131,7 @@ async function cargarDropdownClientes() {
         });
 
         dropdown.innerHTML = '<option value="">-- Seleccione un cliente --</option>';
-        
+
         if (clientesUnicos.size === 0) {
             dropdown.innerHTML = '<option value="">🚫 No hay clientes activos en este sector</option>';
             return;
@@ -61,75 +141,75 @@ async function cargarDropdownClientes() {
 
         clientesArray.forEach(cli => {
             const option = document.createElement('option');
-            option.value = cli.cedula; 
+            option.value = cli.cedula;
             option.text = `${cli.nombre} (${cli.cedula})`;
             dropdown.appendChild(option);
         });
 
     } catch (err) {
-        console.error("Error al cargar clientes:", err);
+        console.error('Error al cargar clientes:', err);
         dropdown.innerHTML = '<option value="">⚠️ Error al cargar datos</option>';
     }
 }
 
-// Carga automática inicial del Dropdown al abrir la página
-window.addEventListener('DOMContentLoaded', () => {
-    setTimeout(() => {
-        const dropSector = document.getElementById('filtro-sector-recaudacion');
-        if(dropSector) cargarDropdownClientes();
-    }, 1000);
-});
-
 // =========================================================================
-// 🔎 BUSCADOR INTELIGENTE POR MENÚ DESPLEGABLE (CON ETIQUETAS DE ACCIÓN V5)
+// 🔎 BUSCADOR INTELIGENTE POR MENÚ DESPLEGABLE (AISLADO POR GAVETA)
 // =========================================================================
 let listaCreditosActivosCliente = [];
 
 async function buscarCreditoParaCobro() {
     const busqueda = document.getElementById('selector-cliente-recaudacion').value.trim();
-    
+
     if (!busqueda) {
-        alert("Por favor, selecciona un cliente de la lista.");
+        alert('Por favor, selecciona un cliente de la lista.');
+        return;
+    }
+
+    if (!window.sesionAlpha) {
+        alert('🔒 Debe iniciar sesión para consultar créditos.');
         return;
     }
 
     try {
-        const { data: creditos, error } = await supabaseClient
+        const db = getDbPagos();
+        let consulta = db
             .from('creditos')
-            // 🔥 AQUÍ ESTÁ LA MAGIA: Agregamos "fecha_vencimiento_actual" para que el empujón funcione
-            .select(`id, monto_capital, total_pagar, monto_mora, valor_cuota, frecuencia_pago, estado, fecha_emision, fecha_vencimiento_actual, cliente_id, num_cuotas, clientes (nombres, apellidos, cedula)`)
-            .in('estado', ['activo', 'congelado']); 
+            .select(`id, cobrador_id, monto_capital, total_pagar, monto_mora, valor_cuota, frecuencia_pago, estado, fecha_emision, fecha_vencimiento_actual, cliente_id, num_cuotas, clientes (nombres, apellidos, cedula)`)
+            .in('estado', ['activo', 'congelado']);
 
+        if (esCobradorPagosAlpha()) {
+            consulta = consulta.eq('cobrador_id', window.sesionAlpha.id);
+        } else {
+            consulta = consulta.is('cobrador_id', null);
+        }
+
+        const { data: creditos, error } = await consulta;
         if (error) throw error;
 
-        // Filtramos para quedarnos solo con los créditos del cliente seleccionado
-        const creditosDelCliente = creditos.filter(c => {
+        const creditosDelCliente = (creditos || []).filter(c => {
             const cli = c.clientes || {};
             return (cli.cedula || '').trim() === busqueda;
         });
 
         if (creditosDelCliente.length === 0) {
-            alert("🔍 No se encontró ningún crédito ACTIVO o CONGELADO para este cliente.");
+            alert('🔍 No se encontró ningún crédito ACTIVO o CONGELADO para este cliente en tu cartera.');
             return;
         }
 
-        // TRAMOS EL HISTORIAL COMPLETO PARA SABER QUÉ NÚMERO DE CRÉDITO ES CADA UNO
         const idDelCliente = creditosDelCliente[0].cliente_id;
-        const { data: todosCreditosCliente } = await supabaseClient
+        const { data: todosCreditosCliente } = await db
             .from('creditos')
             .select('id')
             .eq('cliente_id', idDelCliente)
             .order('id', { ascending: true });
 
-        // Traemos los pagos para restar lo que ya abonó
         const idsActivos = creditosDelCliente.map(c => c.id);
-        const { data: pagosCliente } = await supabaseClient
+        const { data: pagosCliente } = await db
             .from('historial_pagos')
             .select('id_credito, abono_total')
             .in('id_credito', idsActivos);
 
-        // 🔥 NUEVO: Traemos la memoria de sanciones y perdones para poner las etiquetas 🔥
-        const { data: morasCliente } = await supabaseClient
+        const { data: morasCliente } = await db
             .from('historial_moras')
             .select('credito_id, tipo_accion')
             .in('credito_id', idsActivos)
@@ -137,19 +217,16 @@ async function buscarCreditoParaCobro() {
 
         listaCreditosActivosCliente = creditosDelCliente;
 
-        // EVALUACIÓN DE RUTAS: 1 crédito vs Múltiples créditos
         if (creditosDelCliente.length === 1) {
             await cargarEstadoCuentaCredito(creditosDelCliente[0].id);
         } else {
             const selectMulti = document.getElementById('selector-multicredito');
             selectMulti.innerHTML = '<option value="">-- Seleccione el crédito --</option>';
-            
+
             creditosDelCliente.forEach(c => {
                 const f = new Date(c.fecha_emision);
-                const dias = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
                 const meses = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
-                const fechaTxt = `${dias[f.getDay()]} ${f.getDate()}/${meses[f.getMonth()]}/${f.getFullYear()}`;
-                
+
                 let numeroCredito = 1;
                 if (todosCreditosCliente) {
                     const index = todosCreditosCliente.findIndex(tc => tc.id === c.id);
@@ -157,14 +234,9 @@ async function buscarCreditoParaCobro() {
                 }
                 const codigoCifrado = typeof cifrarNumeroCredito === 'function' ? cifrarNumeroCredito(numeroCredito).toUpperCase() : '?';
 
-                const cli = c.clientes || {};
-                
-               // =========================================================
-                // 🔥 CÁLCULO DEL SALDO NETO REAL PARA LA LISTA DESPLEGABLE
-                // =========================================================
                 const moraCredito = parseFloat(c.monto_mora) || 0;
                 let totalPagadoHastaHoy = 0;
-                
+
                 if (pagosCliente) {
                     pagosCliente.forEach(p => {
                         if (p.id_credito === c.id) {
@@ -172,83 +244,69 @@ async function buscarCreditoParaCobro() {
                         }
                     });
                 }
-                
-                // Calculamos el saldo vivo (Total a pagar original - Todo lo que ha pagado)
+
                 let saldoNeto = (parseFloat(c.total_pagar) || 0) - totalPagadoHastaHoy;
-                if (saldoNeto < 0) saldoNeto = 0; // Para que no salgan saldos negativos si pagó de más
+                if (saldoNeto < 0) saldoNeto = 0;
 
                 let deudaTotalConMora = ((parseFloat(c.total_pagar) || 0) + moraCredito) - totalPagadoHastaHoy;
-if (deudaTotalConMora < 0) deudaTotalConMora = 0;
-                
-                let textoMoraExtra = "";
+                if (deudaTotalConMora < 0) deudaTotalConMora = 0;
+
+                let textoMoraExtra = '';
                 if (moraCredito > 0) {
                     textoMoraExtra = ` | 🚨 Mora $${moraCredito.toFixed(0)} | 👉 Deuda Total: $${deudaTotalConMora.toFixed(2)}`;
                 }
-                
-                // Formateamos el texto que se verá en la lista
-                const prestamo = `Saldo: $${saldoNeto.toFixed(2)}`;
 
-                // 🔥 MAGIA DE ETIQUETAS: Detectar Botón Morado o Verde 🔥
-                let etiquetaAccion = "";
+                let etiquetaAccion = '';
                 if (morasCliente) {
                     const morasEsteCredito = morasCliente.filter(m => m.credito_id === c.id);
                     if (morasEsteCredito.length > 0) {
                         const ultimaAccion = morasEsteCredito[morasEsteCredito.length - 1].tipo_accion || '';
-                        
                         if (ultimaAccion.includes('Refinanciamiento') || ultimaAccion.includes('Renovación')) {
-                            etiquetaAccion = " | 🔄 RENOVADO";
+                            etiquetaAccion = ' | 🔄 RENOVADO';
                         } else if (ultimaAccion.includes('Perdón')) {
-                            etiquetaAccion = " | 🛡️ PERDONADO";
+                            etiquetaAccion = ' | 🛡️ PERDONADO';
                         }
                     }
                 }
-                
+
                 const alertaCongelado = c.estado === 'congelado' ? ' [🧊 CONGELADO]' : '';
-                
-                // Formateamos la fecha en versión corta (ej: 18/oct/2026)
                 const fMesCorto = meses[f.getMonth()].substring(0, 3);
                 const fechaTxtCorta = `${f.getDate()}/${fMesCorto}/${f.getFullYear()}`;
-                
-               // Formateamos el dinero
-const totalOriginal = parseFloat(c.total_pagar || 0).toFixed(2);
-const infoDinero = `Total: $${totalOriginal} ➡️ Saldo: $${saldoNeto.toFixed(2)}`;
-                
-// --- FORMATO GERENCIAL [CRIPTO][FRECUENCIA][CUOTA][PAGOS] ---
-let letraF = '-';
-let fP = (c.frecuencia_pago || '').toUpperCase();
-if (fP.includes('DIARIO')) letraF = 'D';
-else if (fP.includes('SEMANAL')) letraF = 'S';
-else if (fP.includes('QUINCENAL')) letraF = 'Q';
-else if (fP.includes('MENSUAL')) letraF = 'M';
 
-let valorC = c.valor_cuota ? parseFloat(c.valor_cuota).toFixed(2) : '0.00';
-if (valorC.endsWith('.00')) valorC = parseInt(valorC);
+                const totalOriginal = parseFloat(c.total_pagar || 0).toFixed(2);
+                const infoDinero = `Total: $${totalOriginal} ➡️ Saldo: $${saldoNeto.toFixed(2)}`;
 
-// Calculamos las cuotas pagadas para la "P"
-let cuotasPendientesVisual = Math.ceil(saldoNeto / parseFloat(c.valor_cuota || 1));
-let cuotasOriginalesVisual = parseInt(c.num_cuotas) || 1;
-let pagadasVisual = cuotasOriginalesVisual - cuotasPendientesVisual;
-if (pagadasVisual < 0) pagadasVisual = 0;
-// ------------------------------------------------------------
+                let letraF = '-';
+                let fP = (c.frecuencia_pago || '').toUpperCase();
+                if (fP.includes('DIARIO')) letraF = 'D';
+                else if (fP.includes('SEMANAL')) letraF = 'S';
+                else if (fP.includes('QUINCENAL')) letraF = 'Q';
+                else if (fP.includes('MENSUAL')) letraF = 'M';
 
-// 🔥 NUEVA VERSIÓN: [R][D][C3][P20]
-const codigosVisuales = `[${codigoCifrado}][${letraF}][C${valorC}][P${pagadasVisual}]`;
+                let valorC = c.valor_cuota ? parseFloat(c.valor_cuota).toFixed(2) : '0.00';
+                if (valorC.endsWith('.00')) valorC = parseInt(valorC);
 
-const textoOpcion = `CRÉDITO #${c.id} | CRE #${numeroCredito} ${codigosVisuales} | Emitido: ${fechaTxtCorta} | ${infoDinero}${textoMoraExtra}${etiquetaAccion}${alertaCongelado}`;
-selectMulti.innerHTML += `<option value="${c.id}">${textoOpcion}</option>`;
-});
+                let cuotasPendientesVisual = Math.ceil(saldoNeto / parseFloat(c.valor_cuota || 1));
+                let cuotasOriginalesVisual = parseInt(c.num_cuotas) || 1;
+                let pagadasVisual = cuotasOriginalesVisual - cuotasPendientesVisual;
+                if (pagadasVisual < 0) pagadasVisual = 0;
 
-const badgeMulti = document.getElementById('contador-multicredito');
-if (badgeMulti) badgeMulti.innerText = `💳 Créditos Activos: ${creditosDelCliente.length}`;
+                const codigosVisuales = `[${codigoCifrado}][${letraF}][C${valorC}][P${pagadasVisual}]`;
+                const textoOpcion = `CRÉDITO #${c.id} | CRE #${numeroCredito} ${codigosVisuales} | Emitido: ${fechaTxtCorta} | ${infoDinero}${textoMoraExtra}${etiquetaAccion}${alertaCongelado}`;
+                selectMulti.innerHTML += `<option value="${c.id}">${textoOpcion}</option>`;
+            });
 
-document.getElementById('recaudacion-espera-msg').style.display = 'none';
-document.getElementById('panel-recaudacion-activo').style.display = 'none';
-document.getElementById('contenedor-multicredito').style.display = 'block';
-}
+            const badgeMulti = document.getElementById('contador-multicredito');
+            if (badgeMulti) badgeMulti.innerText = `💳 Créditos Activos: ${creditosDelCliente.length}`;
 
-} catch (err) {
-    alert("Error al buscar créditos: " + err.message);
-}
+            document.getElementById('recaudacion-espera-msg').style.display = 'none';
+            document.getElementById('panel-recaudacion-activo').style.display = 'none';
+            document.getElementById('contenedor-multicredito').style.display = 'block';
+        }
+
+    } catch (err) {
+        alert('Error al buscar créditos: ' + err.message);
+    }
 }
 
 // =========================================================================
@@ -256,27 +314,44 @@ document.getElementById('contenedor-multicredito').style.display = 'block';
 // =========================================================================
 async function cargarEstadoCuentaCredito(idCredito) {
     if (!idCredito) return;
-    
+
     if (listaCreditosActivosCliente && listaCreditosActivosCliente.length > 1) {
         document.getElementById('contenedor-multicredito').style.display = 'block';
     } else {
         document.getElementById('contenedor-multicredito').style.display = 'none';
     }
-    
-    const encontrado = listaCreditosActivosCliente.find(c => c.id == idCredito);
-    if (!encontrado) return;
+
+    const db = getDbPagos();
+    let encontrado = listaCreditosActivosCliente.find(c => c.id == idCredito);
+
+    // Respaldo: si se llamó directo por ID desde Inicio/Ruta, lo traemos desde Supabase
+    if (!encontrado) {
+        const { data: credDirecto } = await db
+            .from('creditos')
+            .select(`id, cobrador_id, monto_capital, total_pagar, monto_mora, valor_cuota, frecuencia_pago, estado, fecha_emision, fecha_vencimiento_actual, cliente_id, num_cuotas, clientes (nombres, apellidos, cedula, whatsapp)`)
+            .eq('id', idCredito)
+            .maybeSingle();
+        if (!credDirecto) return;
+        encontrado = credDirecto;
+    }
+
+    // 🔒 CANDADO DE PERTENENCIA POR GAVETA
+    if (esCobradorPagosAlpha() && String(encontrado.cobrador_id) !== String(window.sesionAlpha.id)) {
+        alert('🔒 Operación bloqueada: este crédito no pertenece a tu ruta asignada.');
+        return;
+    }
 
     creditoSeleccionadoCobro = encontrado;
     let totalPagadoHastaHoy = 0;
     interesYaPagado = 0;
-    
+
     abonosClienteActual = [];
     paginaActualAbonos = 1;
 
-    let ultimaAccion = ""; 
+    let ultimaAccion = '';
 
     try {
-        const { data: pagosPrevios, errorPagos } = await supabaseClient
+        const { data: pagosPrevios, errorPagos } = await db
             .from('historial_pagos')
             .select('*')
             .eq('id_credito', encontrado.id)
@@ -292,7 +367,7 @@ async function cargarEstadoCuentaCredito(idCredito) {
             abonosClienteActual = [];
         }
 
-        const { data: moras } = await supabaseClient.from('historial_moras').select('tipo_accion').eq('credito_id', encontrado.id).order('id', { ascending: true });
+        const { data: moras } = await db.from('historial_moras').select('tipo_accion').eq('credito_id', encontrado.id).order('id', { ascending: true });
         if (moras && moras.length > 0) {
             ultimaAccion = moras[moras.length - 1].tipo_accion || '';
         }
@@ -301,8 +376,8 @@ async function cargarEstadoCuentaCredito(idCredito) {
         abonosClienteActual = [];
     }
 
-    interesTotalPactado = parseFloat(encontrado.total_pagar) - parseFloat(encontrado.monto_capital);
-    const saldoRestanteNeto = parseFloat(encontrado.total_pagar) - totalPagadoHastaHoy;
+    interesTotalPactado = redondearMonedaPago(parseFloat(encontrado.total_pagar) - parseFloat(encontrado.monto_capital));
+    const saldoRestanteNeto = Math.max(0, redondearMonedaPago(parseFloat(encontrado.total_pagar) - totalPagadoHastaHoy));
     creditoSeleccionadoCobro.saldoNeto = saldoRestanteNeto;
 
     const cli = encontrado.clientes || {};
@@ -311,43 +386,21 @@ async function cargarEstadoCuentaCredito(idCredito) {
     const u4 = (cli.cedula || '').trim().slice(-4);
     const refFinal = `${iN}${iA}-${u4}`.toUpperCase();
 
-    // 🔥 FORMATO VIP DE FECHA Y HORA DE EMISIÓN
-    let fechaEmisionStr = 'N/A';
-    if(encontrado.fecha_emision) {
-        // Pasamos la fecha con todo y hora al motor (igual que en los recibos)
-        let fEmi = new Date(encontrado.fecha_emision);
-        
-        // Truco de seguridad por si Supabase manda un formato extraño
-        if (isNaN(fEmi.getTime()) && typeof encontrado.fecha_emision === 'string') {
-            fEmi = new Date(encontrado.fecha_emision.replace(/-/g, '/').replace('T', ' ').split('.')[0]);
-        }
-
-        if (!isNaN(fEmi.getTime())) {
-            const dias = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
-            const meses = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
-            
-            let horasEmi = fEmi.getHours();
-            let minutosEmi = String(fEmi.getMinutes()).padStart(2, '0');
-            let segundosEmi = String(fEmi.getSeconds()).padStart(2, '0');
-            const ampmEmi = horasEmi >= 12 ? 'p. m.' : 'a. m.';
-            horasEmi = horasEmi % 12; horasEmi = horasEmi ? horasEmi : 12;
-            horasEmi = String(horasEmi).padStart(2, '0');
-
-            fechaEmisionStr = `${dias[fEmi.getDay()]}, ${fEmi.getDate()}/${meses[fEmi.getMonth()]}/${fEmi.getFullYear()} | ${horasEmi}:${minutosEmi}:${segundosEmi} ${ampmEmi}`;
-        }
-    }
+    const fechaEmisionStr = encontrado.fecha_emision
+        ? formatearFechaPagoAlpha(encontrado.fecha_emision, ' | ', true)
+        : 'N/A';
 
     let numCre = '?';
-    let textoAcuerdo = ''; 
+    let textoAcuerdo = '';
     let nuevaCuotaAcuerdo = null;
     let nuevaFrecuenciaAcuerdo = null;
 
     try {
-        const { data: credFull } = await supabaseClient.from('creditos').select('*').eq('id', encontrado.id).single();
-            
+        const { data: credFull } = await db.from('creditos').select('*').eq('id', encontrado.id).single();
+
         if (credFull) {
-            textoAcuerdo = credFull.acuerdo_pago || ''; 
-            
+            textoAcuerdo = credFull.acuerdo_pago || '';
+
             if (encontrado.estado === 'congelado' && textoAcuerdo.trim() !== '') {
                 const acuerdoLower = textoAcuerdo.toLowerCase();
                 const matchMonto = textoAcuerdo.match(/\$?\s*(\d+(\.\d{1,2})?)/);
@@ -358,11 +411,11 @@ async function cargarEstadoCuentaCredito(idCredito) {
                 else if (acuerdoLower.includes('quincenal') || acuerdoLower.includes('cada 15')) nuevaFrecuenciaAcuerdo = 'QUINCENAL';
                 else if (acuerdoLower.includes('mensual') || acuerdoLower.includes('al mes')) nuevaFrecuenciaAcuerdo = 'MENSUAL';
             }
-            
+
             if (credFull.numero_credito) {
                 numCre = credFull.numero_credito;
             } else if (credFull.cliente_id) {
-                const { data: historialCli } = await supabaseClient.from('creditos').select('id').eq('cliente_id', credFull.cliente_id).order('id', { ascending: true });
+                const { data: historialCli } = await db.from('creditos').select('id').eq('cliente_id', credFull.cliente_id).order('id', { ascending: true });
                 if (historialCli) {
                     const pos = historialCli.findIndex(c => c.id == encontrado.id);
                     if (pos !== -1) numCre = pos + 1;
@@ -373,99 +426,93 @@ async function cargarEstadoCuentaCredito(idCredito) {
 
     const codigoCifrado = typeof cifrarNumeroCredito === 'function' ? cifrarNumeroCredito(numCre).toUpperCase() : '?';
 
-    document.getElementById('lbl-recaudacion-ref').innerHTML = `REF: ${refFinal} | CRÉDITO #${encontrado.id} | CRE #${numCre} [${codigoCifrado}] &nbsp;&nbsp;|&nbsp;&nbsp; 📅 <span style="background:#fff; padding: 2px 6px; border-radius: 4px; border: 1px dashed #cbd5e1; font-weight: bold; color: #475569; font-size: 10px; display: inline-block; transform: translateY(-1px);">${fechaEmisionStr}</span>`;  
+    document.getElementById('lbl-recaudacion-ref').innerHTML = `REF: ${refFinal} | CRÉDITO #${encontrado.id} | CRE #${numCre} [${codigoCifrado}] &nbsp;&nbsp;|&nbsp;&nbsp; 📅 <span style="background:#fff; padding: 2px 6px; border-radius: 4px; border: 1px dashed #cbd5e1; font-weight: bold; color: #475569; font-size: 10px; display: inline-block; transform: translateY(-1px);">${fechaEmisionStr}</span>`;
     document.getElementById('lbl-recaudacion-cliente').innerText = `${cli.nombres} ${cli.apellidos}`.toUpperCase();
     document.getElementById('lbl-recaudacion-cedula').innerText = `Cédula: ${cli.cedula || 'N/A'}`;
-    
-    const contenedorBanderas = document.getElementById('contenedor-banderas-recaudacion'); 
+
+    const contenedorBanderas = document.getElementById('contenedor-banderas-recaudacion');
     if (!contenedorBanderas) {
         const lblRef = document.getElementById('lbl-recaudacion-ref');
         const divBanderas = document.createElement('div');
         divBanderas.id = 'contenedor-banderas-recaudacion';
         divBanderas.style.marginBottom = '15px';
-        lblRef.parentNode.insertBefore(divBanderas, lblRef.nextSibling); 
+        lblRef.parentNode.insertBefore(divBanderas, lblRef.nextSibling);
     }
-    
+
     const cajaBanderas = document.getElementById('contenedor-banderas-recaudacion');
     if (encontrado.estado === 'congelado' && textoAcuerdo.trim() !== '') {
         cajaBanderas.innerHTML = `<div style="background: linear-gradient(135deg, #fef08a 0%, #fde047 100%); border: 1px solid #eab308; border-left: 6px solid #ca8a04; border-radius: 8px; padding: 12px 15px; margin-top: 10px;"><div style="display: flex; align-items: center; gap: 8px; margin-bottom: 5px;"><span style="font-size: 18px;">🤝</span><span style="color: #854d0e; font-weight: 900; font-size: 14px; text-transform: uppercase;">Acuerdo de Refinanciamiento Activo</span></div><div style="color: #422006; font-size: 14px; font-weight: bold; padding-left: 26px;">"${textoAcuerdo}"</div></div>`;
     } else if (encontrado.estado === 'congelado' && textoAcuerdo.trim() === '') {
-         cajaBanderas.innerHTML = `<div style="background: #e0f2fe; border: 1px solid #bae6fd; border-left: 6px solid #0284c7; border-radius: 8px; padding: 10px 15px; margin-top: 10px;"><div style="display: flex; align-items: center; gap: 8px;"><span style="font-size: 16px;">🧊</span><span style="color: #0369a1; font-weight: 800; font-size: 13px;">Cuenta Protegida (Sin acuerdo escrito)</span></div></div>`;
+        cajaBanderas.innerHTML = `<div style="background: #e0f2fe; border: 1px solid #bae6fd; border-left: 6px solid #0284c7; border-radius: 8px; padding: 10px 15px; margin-top: 10px;"><div style="display: flex; align-items: center; gap: 8px;"><span style="font-size: 16px;">🧊</span><span style="color: #0369a1; font-weight: 800; font-size: 13px;">Cuenta Protegida (Sin acuerdo escrito)</span></div></div>`;
     } else {
-        cajaBanderas.innerHTML = ''; 
+        cajaBanderas.innerHTML = '';
     }
 
     const moraGuardada = parseFloat(encontrado.monto_mora) || 0;
-    const saldoFinalMora = saldoRestanteNeto + moraGuardada;
+    const saldoFinalMora = redondearMonedaPago(saldoRestanteNeto + moraGuardada);
 
     const frecuenciaBruta = (encontrado.frecuencia_pago || 'DIARIO').toUpperCase();
     const frecuenciaFinal = nuevaFrecuenciaAcuerdo !== null ? nuevaFrecuenciaAcuerdo : frecuenciaBruta.replace('📅', '').trim();
-    
-    // 🔥 LA CURA MULTI-MESES: Identificamos cuántas cuotas tiene realmente el crédito
+
     const numeroCuotasOriginales = parseInt(encontrado.num_cuotas) || 1;
-   const cuotaPuraCalculada = parseFloat(encontrado.valor_cuota) || (parseFloat(encontrado.total_pagar) / numeroCuotasOriginales);
-    
+    const cuotaPuraCalculada = parseFloat(encontrado.valor_cuota) || (parseFloat(encontrado.total_pagar) / numeroCuotasOriginales);
+
     let cuotaFinal = nuevaCuotaAcuerdo !== null ? nuevaCuotaAcuerdo : cuotaPuraCalculada;
 
-    // 🔥 SOLO suma todo de golpe si es MENSUAL y de 1 SOLA CUOTA. Si son 11 cuotas, respeta la división ($200)
     if (frecuenciaFinal.includes('MENSUAL') && numeroCuotasOriginales === 1) {
         cuotaFinal = saldoFinalMora;
     }
 
     document.getElementById('lbl-recaudacion-cuota').innerText = `$${cuotaFinal.toFixed(2)}`;
     document.getElementById('lbl-recaudacion-frecuencia').innerText = frecuenciaFinal;
-    
+
     if (nuevaCuotaAcuerdo !== null) {
         document.getElementById('lbl-recaudacion-cuota').innerHTML = `<span style="color: #ca8a04; background: #fef08a; padding: 2px 5px; border-radius: 4px;">$${cuotaFinal.toFixed(2)}</span>`;
         document.getElementById('lbl-recaudacion-frecuencia').innerHTML = `<span style="color: #ca8a04;">${frecuenciaFinal}</span>`;
     }
-    
-    const elCuotas = document.getElementById('lbl-recaudacion-num-cuotas');
-if (elCuotas) {
-    const valorDeCuota = cuotaFinal || 1; 
-    let cuotasPendientes = Math.ceil(saldoRestanteNeto / valorDeCuota);
-    if (cuotasPendientes < 0) cuotasPendientes = 0; 
 
-    // 🔥 AUDITORÍA: Cálculo exacto de cuotas pagadas
-    let cuotasPagadas = numeroCuotasOriginales - cuotasPendientes;
-    if (cuotasPagadas < 0) cuotasPagadas = 0; // Seguro contra negativos
-    
-    const textoCuotasTotales = nuevaCuotaAcuerdo !== null ? '<span title="Modificado por convenio">N/A</span>' : numeroCuotasOriginales;
-    
-    // 🔥 VERSIÓN VIP: Etiqueta Verde de Pagadas + Etiqueta Roja de Pendientes
-    elCuotas.innerHTML = `${textoCuotasTotales} &nbsp; ` +
-        `<span style="color: #15803d; font-size: 11px; font-weight: bold; background: #dcfce7; padding: 2px 6px; border-radius: 4px; margin-right: 5px;">(✔️ ${cuotasPagadas} Pagadas)</span>` +
-        `<span style="color: #ef4444; font-size: 11px; font-weight: bold; background: #fee2e2; padding: 2px 6px; border-radius: 4px;">(${cuotasPendientes} Pendientes)</span>`;
-}
-    
+    const elCuotas = document.getElementById('lbl-recaudacion-num-cuotas');
+    if (elCuotas) {
+        const valorDeCuota = cuotaFinal || 1;
+        let cuotasPendientes = Math.ceil(saldoRestanteNeto / valorDeCuota);
+        if (cuotasPendientes < 0) cuotasPendientes = 0;
+
+        let cuotasPagadas = numeroCuotasOriginales - cuotasPendientes;
+        if (cuotasPagadas < 0) cuotasPagadas = 0;
+
+        const textoCuotasTotales = nuevaCuotaAcuerdo !== null ? '<span title="Modificado por convenio">N/A</span>' : numeroCuotasOriginales;
+
+        elCuotas.innerHTML = `${textoCuotasTotales} &nbsp; ` +
+            `<span style="color: #15803d; font-size: 11px; font-weight: bold; background: #dcfce7; padding: 2px 6px; border-radius: 4px; margin-right: 5px;">(✔️ ${cuotasPagadas} Pagadas)</span>` +
+            `<span style="color: #ef4444; font-size: 11px; font-weight: bold; background: #fee2e2; padding: 2px 6px; border-radius: 4px;">(${cuotasPendientes} Pendientes)</span>`;
+    }
+
     let htmlSaldoNeto = `<div style="display: flex; flex-direction: column; align-items: flex-end; line-height: 1.2;">
         <span style="font-size: 18px; font-weight: 900; color: #dc2626;">$${saldoFinalMora.toFixed(2)}</span>`;
-    
+
     if (moraGuardada > 0) {
         htmlSaldoNeto += `<span style="font-size: 11px; font-weight: normal; color: #64748b;">(Incluye $${moraGuardada.toFixed(2)} de mora)</span>`;
     } else if (ultimaAccion.includes('Refinanciamiento') || ultimaAccion.includes('Renovación')) {
         htmlSaldoNeto += `<span style="font-size: 11px; font-weight: bold; color: #8b5cf6;">(Capital Refinanciado)</span>`;
     }
     htmlSaldoNeto += `</div>`;
-    
+
     const totalVisual = parseFloat(encontrado.valor_cuota) * numeroCuotasOriginales;
     document.getElementById('lbl-recaudacion-total').innerText = `$${totalVisual.toFixed(2)}`;
-    
     document.getElementById('lbl-recaudacion-saldo').innerHTML = htmlSaldoNeto;
 
     let cajonSugerido = cuotaFinal;
-    // Sugiere todo de golpe SÓLO si es mensual de 1 sola cuota
     if (frecuenciaFinal.includes('MENSUAL') && numeroCuotasOriginales === 1) {
         cajonSugerido = saldoFinalMora;
     }
     if (saldoFinalMora < cajonSugerido) {
         cajonSugerido = saldoFinalMora > 0 ? saldoFinalMora : 0;
     }
-    
+
     document.getElementById('monto-cobro-input').value = cajonSugerido.toFixed(2);
-    
+
     if (typeof simularEnrutamientoFlujo === 'function') {
-        simularEnrutamientoFlujo(cajonSugerido); 
+        simularEnrutamientoFlujo(cajonSugerido);
     }
 
     document.getElementById('recaudacion-espera-msg').style.display = 'none';
@@ -476,10 +523,8 @@ if (elCuotas) {
 
 window.seleccionarCreditoEspecifico = cargarEstadoCuentaCredito;
 
-
-
 // =========================================================================
-// 🎨 FUNCIONES AUXILIARES: DIBUJAR LISTA DE ABONOS Y BOTONES (NIVEL PREMIUM)
+// 🎨 FUNCIONES AUXILIARES: DIBUJAR LISTA DE ABONOS Y BOTONES (ANTI-SABOTAJE)
 // =========================================================================
 function renderizarAbonosPaginados() {
     const contenedor = document.getElementById('lista-historial-abonos');
@@ -494,21 +539,20 @@ function renderizarAbonosPaginados() {
         return;
     }
 
+    const esCobrador = esCobradorPagosAlpha();
     const inicio = (paginaActualAbonos - 1) * ABONOS_POR_PAGINA;
     const fin = inicio + ABONOS_POR_PAGINA;
     const abonosPagina = abonosClienteActual.slice(inicio, fin);
     const totalPaginas = Math.ceil(abonosClienteActual.length / ABONOS_POR_PAGINA);
     const totalAbonos = abonosClienteActual.length;
 
-    // 🔥 EXTRAER REF Y CRE (Para el nuevo encabezado premium)
     const cli = creditoSeleccionadoCobro.clientes || {};
     const iN = (cli.nombres || '').trim().charAt(0);
     const iA = (cli.apellidos || '').trim().charAt(0);
     const u4 = (cli.cedula || '').trim().slice(-4);
     const refFinal = `${iN}${iA}-${u4}`.toUpperCase();
-    
-    // Capturamos el CRE directamente de la etiqueta principal para que sea idéntico
-    let creText = "CRE # ?";
+
+    let creText = 'CRE # ?';
     const lblRef = document.getElementById('lbl-recaudacion-ref');
     if (lblRef && lblRef.innerText) {
         const match = lblRef.innerText.match(/CRE\s*#[^|]+/);
@@ -523,28 +567,16 @@ function renderizarAbonosPaginados() {
 
         const fPago = new Date(p.fecha_pago);
         const ahora = new Date().getTime();
-        const esEditable = (ahora - fPago.getTime()) < 86400000;
 
-      // 🔥 NUEVO FORMATO DE HORA (12h con segundos, igual a Emisión de Crédito)
-        const diasAbono = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
-        const mesesAbono = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
-        const diaSemana = diasAbono[fPago.getDay()];
-        const dia = String(fPago.getDate()).padStart(2, '0');
-        const mes = mesesAbono[fPago.getMonth()];
-        const anio = fPago.getFullYear();
-        
-        let horas = fPago.getHours();
-        let minutos = String(fPago.getMinutes()).padStart(2, '0');
-        let segundos = String(fPago.getSeconds()).padStart(2, '0');
-        const ampm = horas >= 12 ? 'p. m.' : 'a. m.';
-        horas = horas % 12; horas = horas ? horas : 12;
-        horas = String(horas).padStart(2, '0');
-        
+        // 🔒 SOLO GERENCIA PUEDE EDITAR O ELIMINAR ABONOS
+        const esEditable = !esCobrador && (ahora - fPago.getTime()) < 86400000;
+
+        const fechaHoraAlpha = formatearFechaPagoAlpha(p.fecha_pago, ' | ', true);
         const metodoTxt = p.forma_pago ? p.forma_pago.toUpperCase() : 'EFECTIVO';
-        
-       htmlHistorial += `
+
+        htmlHistorial += `
             <div style="background: #f8fafc; border: 1px solid #e2e8f0; padding: 15px; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.02); margin-bottom: 10px;">
-                
+
                 <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 12px; border-bottom: 1px dashed #e2e8f0; padding-bottom: 8px;">
                     <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 11px; font-weight: bold; color: #475569;">
                         <span style="font-size: 12px; font-weight: 900; color: #1e293b; background: #e2e8f0; padding: 2px 8px; border-radius: 4px;">Pago #${p.numero_pago || numeroPago}</span>
@@ -552,16 +584,15 @@ function renderizarAbonosPaginados() {
                         <span style="color: #cbd5e1;">|</span>
                         <span style="color: #65a30d;">${creText}</span>
                         <span style="color: #cbd5e1;">|</span>
-                        <span style="text-transform: lowercase;">📅 ${diaSemana}, ${dia}/${mes}/${anio} | ${horas}:${minutos}:${segundos} ${ampm}</span>
+                        <span>📅 ${fechaHoraAlpha}</span>
                     </div>
-                    
-                    <!-- 🔥 AQUÍ ESTÁ LA MAGIA: AGRUPAMOS EL MÉTODO Y EL BANCO A LA DERECHA -->
+
                     <div style="display: flex; flex-direction: column; align-items: flex-end; gap: 5px; margin-left: 10px;">
                         <span style="font-size: 10px; font-weight: 800; background: #e0f2fe; color: #0284c7; padding: 3px 6px; border-radius: 4px;">${metodoTxt}</span>
                         ${p.detalles_banco ? `<span style="font-size: 11px; font-weight: 800; color: #64748b;">${p.detalles_banco}</span>` : ''}
                     </div>
                 </div>
-                
+
                 <div style="display: flex; justify-content: space-between; align-items: center;">
                     <div>
                         <div style="font-size: 20px; font-weight: 900; color: #10b981;">+$${parseFloat(p.abono_total).toFixed(2)}</div>
@@ -570,7 +601,7 @@ function renderizarAbonosPaginados() {
                             <span style="color: #0369a1;">Cap: $${parseFloat(p.monto_capital || 0).toFixed(2)}</span>
                         </div>
                     </div>
-                    
+
                     <div style="display: flex; gap: 10px; align-items: center; border-left: 1px dashed #cbd5e1; padding-left: 10px;">
                         <button onclick="reenviarReciboAbono(${p.id})" title="Reenviar">📩</button>
                         ${esEditable ? `
@@ -583,7 +614,6 @@ function renderizarAbonosPaginados() {
         `;
     });
 
-    // Paginación
     if (totalPaginas > 1) {
         htmlHistorial += `
             <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 15px; padding-top: 15px; border-top: 2px dashed #e2e8f0;">
@@ -597,9 +627,6 @@ function renderizarAbonosPaginados() {
     contenedor.innerHTML = htmlHistorial;
 }
 
-
-
-
 function cambiarPaginaAbonos(nuevaPagina) {
     const totalPaginas = Math.ceil(abonosClienteActual.length / ABONOS_POR_PAGINA);
     if (nuevaPagina >= 1 && nuevaPagina <= totalPaginas) {
@@ -607,47 +634,59 @@ function cambiarPaginaAbonos(nuevaPagina) {
         renderizarAbonosPaginados();
     }
 }
-// =========================================================================
-// ⚙️ LÓGICA DE AUDITORÍA Y EDICIÓN DE ABONOS (REGLA 24H Y RE-ENRUTAMIENTO)
-// =========================================================================
 
+// =========================================================================
+// ⚙️ LÓGICA DE AUDITORÍA Y EDICIÓN DE ABONOS (EXCLUSIVO GERENCIA + REGLA 24H)
+// =========================================================================
 async function validarRegla24HorasAbono(idAbono) {
     const idNum = parseInt(idAbono);
-    const { data: abono, error } = await supabaseClient
+    const { data: abono, error } = await getDbPagos()
         .from('historial_pagos')
         .select('fecha_pago')
         .eq('id', idNum)
         .single();
 
     if (error || !abono) {
-        alert("❌ Error al verificar la fecha del abono en la base de datos.");
+        alert('❌ Error al verificar la fecha del abono en la base de datos.');
         return false;
     }
 
     const fPago = new Date(abono.fecha_pago).getTime();
     const ahora = new Date().getTime();
-    
-    // Si han pasado 24 horas (86400000 ms), bloqueamos la acción
-    if ((ahora - fPago) >= 86400000) { 
-        alert("🔒 REGLA DE ORO ALPHA:\nHan pasado más de 24 horas desde este registro. El abono ya está sellado en contabilidad y NO puede ser modificado ni eliminado por seguridad.");
+
+    if ((ahora - fPago) >= 86400000) {
+        alert('🔒 REGLA DE ORO ALPHA:\nHan pasado más de 24 horas desde este registro. El abono ya está sellado en contabilidad y NO puede ser modificado ni eliminado por seguridad.');
         return false;
     }
     return true;
 }
+
 // -------------------------------------------------------------------------
-// ✏️ 1. EDITAR ABONO (Motor Matemático + Cajas + Fechas + Central Unificada)
+// ✏️ 1. EDITAR ABONO (EXCLUSIVO GERENCIA)
 // -------------------------------------------------------------------------
 async function editarAbono(idAbono) {
+    if (!esGerentePagosAlpha()) {
+        alert('🔒 Acceso restringido: solo Gerencia tiene permiso para editar abonos.');
+        return;
+    }
+
     const idNum = parseInt(idAbono);
     const esValido = await validarRegla24HorasAbono(idNum);
     if (!esValido) return;
 
-    try {
-        const { data: abonoActual, error: errAbono } = await supabaseClient.from('historial_pagos').select('*').eq('id', idNum).single();
-        if (errAbono || !abonoActual) throw new Error("No se pudo obtener la información del abono.");
+    const db = getDbPagos();
 
-        const { data: creditoAct, error: errCredito } = await supabaseClient.from('creditos').select('*').eq('id', abonoActual.id_credito).single();
-        if (errCredito || !creditoAct) throw new Error("No se pudo obtener la información del crédito.");
+    try {
+        const { data: abonoActual, error: errAbono } = await db.from('historial_pagos').select('*').eq('id', idNum).single();
+        if (errAbono || !abonoActual) throw new Error('No se pudo obtener la información del abono.');
+
+        const { data: creditoAct, error: errCredito } = await db.from('creditos').select('*').eq('id', abonoActual.id_credito).single();
+        if (errCredito || !creditoAct) throw new Error('No se pudo obtener la información del crédito.');
+
+        if (creditoAct.cobrador_id !== null) {
+            alert('⚠️ Este abono pertenece a la caja de un cobrador y no puede ajustarse sobre la Bóveda Matriz.');
+            return;
+        }
 
         const numPago = abonoActual.numero_pago || '?';
         const montoAnterior = parseFloat(abonoActual.abono_total || 0);
@@ -658,15 +697,14 @@ async function editarAbono(idAbono) {
 
         if (!nuevoMonto || isNaN(nuevoMonto)) return;
 
-        nuevoMonto = parseFloat(nuevoMonto);
+        nuevoMonto = redondearMonedaPago(nuevoMonto);
         if (nuevoMonto <= 0) {
-            alert("❌ El monto debe ser mayor a cero.");
+            alert('❌ El monto debe ser mayor a cero.');
             return;
         }
 
         if (!confirm(`¿Confirmas que quieres cambiar este abono de $${montoAnterior.toFixed(2)} a $${nuevoMonto.toFixed(2)}?\n\nEl sistema recalculará automáticamente la distribución de Capital e Interés y ajustará las cajas.`)) return;
 
-        // 🪟 NUEVA VENTANA MODERNA DE 4 BOTONES (Reemplaza al confirm viejo)
         const cliModal = creditoSeleccionadoCobro?.clientes || {};
         const nombreModal = `${cliModal.nombres || ''} ${cliModal.apellidos || ''}`.trim().toUpperCase();
         const canalElegido = typeof window.elegirCanalComunicacionAlpha === 'function'
@@ -677,11 +715,10 @@ async function editarAbono(idAbono) {
             })
             : 'ninguno';
 
-        // 🧠 Re-enrutamiento matemático Alpha
         const moraExtra = parseFloat(creditoAct.monto_mora) || 0;
-        const interesPactadoTotal = parseFloat(creditoAct.total_pagar) - parseFloat(creditoAct.monto_capital) + moraExtra;
+        const interesPactadoTotal = redondearMonedaPago(parseFloat(creditoAct.total_pagar) - parseFloat(creditoAct.monto_capital) + moraExtra);
 
-        const { data: otrosPagos } = await supabaseClient
+        const { data: otrosPagos } = await db
             .from('historial_pagos')
             .select('monto_interes')
             .eq('id_credito', abonoActual.id_credito)
@@ -692,7 +729,7 @@ async function editarAbono(idAbono) {
             interesYaPagadoOtros = otrosPagos.reduce((sum, p) => sum + parseFloat(p.monto_interes || 0), 0);
         }
 
-        const interesRestante = interesPactadoTotal - interesYaPagadoOtros;
+        const interesRestante = Math.max(0, redondearMonedaPago(interesPactadoTotal - interesYaPagadoOtros));
         let nuevoInteres = 0;
         let nuevoCapital = 0;
 
@@ -701,11 +738,10 @@ async function editarAbono(idAbono) {
             nuevoCapital = 0;
         } else {
             nuevoInteres = interesRestante;
-            nuevoCapital = nuevoMonto - interesRestante;
+            nuevoCapital = redondearMonedaPago(nuevoMonto - interesRestante);
         }
 
-        // Ejecutamos la actualización y FORZAMOS a Supabase a devolver el registro actualizado
-        const { data: updatedRows, error: errUpdate } = await supabaseClient
+        const { data: updatedRows, error: errUpdate } = await db
             .from('historial_pagos')
             .update({
                 abono_total: nuevoMonto,
@@ -718,19 +754,16 @@ async function editarAbono(idAbono) {
         if (errUpdate) throw errUpdate;
 
         if (!updatedRows || updatedRows.length === 0) {
-            alert("⚠️ BLOQUEO DE BASE DE DATOS: Supabase no permitió guardar el cambio. Por favor revisa los permisos RLS.");
+            alert('⚠️ BLOQUEO DE BASE DE DATOS: Supabase no permitió guardar el cambio. Por favor revisa los permisos RLS.');
             return;
         }
 
-        // =================================================================
-        // 🔥 MAGIA DE AUDITORÍA: AJUSTAR EL CAPITAL EN CAJA (Si hubo cambios)
-        // =================================================================
-        const diferenciaCapital = nuevoCapital - capitalViejo;
+        const diferenciaCapital = redondearMonedaPago(nuevoCapital - capitalViejo);
 
         if (diferenciaCapital !== 0) {
             const tipoCaja = (metodoPago.toLowerCase() === 'transferencia' || metodoPago.toLowerCase() === 'banco') ? 'banco' : 'efectivo';
 
-            const { data: cajasTarget, error: errCajas } = await supabaseClient
+            const { data: cajasTarget, error: errCajas } = await db
                 .from('cajas_capital')
                 .select('id, saldo_actual')
                 .eq('tipo', tipoCaja)
@@ -740,11 +773,11 @@ async function editarAbono(idAbono) {
             if (!errCajas && cajasTarget && cajasTarget.length > 0) {
                 const cajaId = cajasTarget[0].id;
                 const saldoActualCaja = parseFloat(cajasTarget[0].saldo_actual || 0);
-                const nuevoSaldoCaja = saldoActualCaja + diferenciaCapital;
+                const nuevoSaldoCaja = redondearMonedaPago(saldoActualCaja + diferenciaCapital);
 
-                await supabaseClient.from('cajas_capital').update({ saldo_actual: nuevoSaldoCaja }).eq('id', cajaId);
+                await db.from('cajas_capital').update({ saldo_actual: nuevoSaldoCaja }).eq('id', cajaId);
 
-                let creTextHistorial = "CRE # ?";
+                let creTextHistorial = 'CRE # ?';
                 const lblRefH = document.getElementById('lbl-recaudacion-ref');
                 if (lblRefH && lblRefH.innerText) {
                     const matchH = lblRefH.innerText.match(/CRE\s*#[^|]+/);
@@ -758,7 +791,7 @@ async function editarAbono(idAbono) {
                 const cliInfo = creditoSeleccionadoCobro.clientes || {};
                 const nomCliente = `${cliInfo.nombres || ''} ${cliInfo.apellidos || ''}`.toUpperCase().trim();
 
-                await supabaseClient.from('historial_capital').insert([{
+                await db.from('historial_capital').insert([{
                     caja_id: cajaId,
                     monto: diferenciaCapital,
                     concepto: `AJUSTE DE EDICIÓN: Abono #${numPago} | ${creTextHistorial} | ${nomCliente} (Ajuste cap. de $${capitalViejo.toFixed(2)} a $${nuevoCapital.toFixed(2)})`
@@ -766,11 +799,9 @@ async function editarAbono(idAbono) {
             }
         }
 
-        // =================================================================
-        // 🚀 🔥 RECALCULAR FECHA DE VENCIMIENTO (SISTEMA DELTA ALPHA) 🔥
-        // =================================================================
+        // Recalcular saldo_pendiente y fecha de vencimiento (Delta Alpha)
         try {
-            const { data: todosPagosActuales } = await supabaseClient
+            const { data: todosPagosActuales } = await db
                 .from('historial_pagos')
                 .select('abono_total')
                 .eq('id_credito', creditoAct.id);
@@ -779,6 +810,10 @@ async function editarAbono(idAbono) {
             if (todosPagosActuales) {
                 pagadoTotalActualizado = todosPagosActuales.reduce((acc, p) => acc + parseFloat(p.abono_total || 0), 0);
             }
+
+            const saldoConMoraCalc = parseFloat(creditoAct.total_pagar) + parseFloat(creditoAct.monto_mora || 0);
+            const nuevoSaldoBD = Math.max(0, redondearMonedaPago(saldoConMoraCalc - pagadoTotalActualizado));
+            await db.from('creditos').update({ saldo_pendiente: nuevoSaldoBD }).eq('id', creditoAct.id);
 
             const totalPagadoAntes = pagadoTotalActualizado - nuevoMonto + montoAnterior;
 
@@ -817,7 +852,7 @@ async function editarAbono(idAbono) {
 
                 const nuevaFechaCalculada = fechaObj.toISOString().split('T')[0];
 
-                await supabaseClient
+                await db
                     .from('creditos')
                     .update({ fecha_vencimiento_actual: nuevaFechaCalculada })
                     .eq('id', creditoAct.id);
@@ -825,12 +860,9 @@ async function editarAbono(idAbono) {
                 if (creditoSeleccionadoCobro) creditoSeleccionadoCobro.fecha_vencimiento_actual = nuevaFechaCalculada;
             }
         } catch (errorFecha) {
-            console.error("Error al recalcular la fecha en edición:", errorFecha);
+            console.error('Error al recalcular la fecha en edición:', errorFecha);
         }
 
-        // =================================================================
-        // 📡 NOTIFICACIÓN UNIFICADA (WHATSAPP EJECUTIVO / SMS COMPACTO / AMBOS)
-        // =================================================================
         if (canalElegido !== 'ninguno') {
             const cli = creditoSeleccionadoCobro.clientes || {};
             let numeroCliente = cli.whatsapp;
@@ -838,7 +870,7 @@ async function editarAbono(idAbono) {
             if (!numeroCliente) {
                 const idBuscado = creditoAct.cliente_id || cli.id;
                 if (idBuscado) {
-                    const { data: infoDB } = await supabaseClient.from('clientes').select('whatsapp').eq('id', idBuscado).single();
+                    const { data: infoDB } = await db.from('clientes').select('whatsapp').eq('id', idBuscado).single();
                     if (infoDB && infoDB.whatsapp) numeroCliente = infoDB.whatsapp;
                 }
             }
@@ -849,7 +881,7 @@ async function editarAbono(idAbono) {
             const u4 = (cli.cedula || '').trim().slice(-4);
             const refFinal = `${iN}${iA}-${u4}`.toUpperCase();
 
-            let creText = "CRE # ?";
+            let creText = 'CRE # ?';
             const lblRef = document.getElementById('lbl-recaudacion-ref');
             if (lblRef && lblRef.innerText) {
                 const match = lblRef.innerText.match(/CRE\s*#[^|]+/);
@@ -860,18 +892,9 @@ async function editarAbono(idAbono) {
                 }
             }
 
-            const ahora = new Date();
-            const dias = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
-            const meses = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+            const fechaHoraTxt = formatearFechaPagoAlpha(new Date(), ' | ', false);
 
-            let horas = ahora.getHours();
-            const minutos = String(ahora.getMinutes()).padStart(2, '0');
-            const ampm = horas >= 12 ? 'p.m.' : 'a.m.';
-            horas = horas % 12 || 12;
-
-            const fechaHoraTxt = `${dias[ahora.getDay()]} ${String(ahora.getDate()).padStart(2, '0')}/${meses[ahora.getMonth()]}/${ahora.getFullYear()} | ${String(horas).padStart(2, '0')}:${minutos} ${ampm}`;
-
-            const { data: todosLosPagos } = await supabaseClient.from('historial_pagos').select('abono_total').eq('id_credito', abonoActual.id_credito);
+            const { data: todosLosPagos } = await db.from('historial_pagos').select('abono_total').eq('id_credito', abonoActual.id_credito);
             let pagadoTotalActualizado = 0;
             if (todosLosPagos) {
                 pagadoTotalActualizado = todosLosPagos.reduce((sum, p) => sum + parseFloat(p.abono_total || 0), 0);
@@ -895,11 +918,9 @@ async function editarAbono(idAbono) {
                 infoMetodoWA += `\n🏦 *Banco:* ${abonoActual.detalles_banco}`;
             }
 
-            // 📲 Formato Compacto para SMS
-            const msjActualizacionSMS = `=== SISTEMA ALPHA (Actualización) ===\n${fechaHoraTxt}\n\n🆔 Ref: ${refFinal} | ${creText}\n👤 Cliente: ${nombre}\n\nHola, te notificamos un ajuste en tu historial tras nuestra revisión de caja.\n\n🔄 Pago Corregido: #${numPago}\n💰 Monto Exacto: $${nuevoMonto.toFixed(2)}\n📉 Nuevo Saldo: $${nuevoSaldoFinal.toFixed(2)}\n🔢 N° de Cuotas: ${cuotasPendientes}/${cuotasTotales}\n${infoMetodoSMS}\n\nLamentamos las molestias. ¡Gracias!\n🚫 NO RESPONDER A ESTE MENSAJE.`;
+            const msjActualizacionSMS = `=== SISTEMA ALPHA (Actualización) ===\n${fechaHoraTxt}\n\n🆔 Ref: ${refFinal} | ${creText}\n👤 Cliente: ${nombre}\n\nHola, te notificamos un ajuste en tu historial tras nuestra revisión de caja.\n\n🔄 Pago Corregido: #${numPago}\n💰 Monto Exacto: $${nuevoMonto.toFixed(2)}\n📉 Nuevo Saldo: $${nuevoSaldoFinal.toFixed(2)}\n🔢 N° de Cuotas: ${cuotasPendientes}/${cuotasTotales}\n${infoMetodoSMS}\n👑 Autorizado: GERENCIA (Administración)\n\nLamentamos las molestias. ¡Gracias!\n🚫 NO RESPONDER A ESTE MENSAJE.`;
 
-            // 💬 Formato Ejecutivo Enriquecido para WhatsApp
-            const msjActualizacionWA = `🏛️ *SISTEMA ALPHA — COMPROBANTE DE AJUSTE*\n📅 _${fechaHoraTxt}_\n━━━━━━━━━━━━━━━━━━━━\n🆔 *Ref:* \`${refFinal} | ${creText}\`\n👤 *Cliente:* ${nombre}\n\n✏️ *CORRECCIÓN EN HISTORIAL DE PAGOS*\nEstimado cliente, tras nuestra auditoría de caja hemos actualizado los datos de su pago para mantener su cuenta al día:\n\n🔄 *Pago Corregido:* #${numPago}\n🔸 *Monto Anterior:* ~$${montoAnterior.toFixed(2)}~\n✅ *Monto Corregido:* *$${nuevoMonto.toFixed(2)}*\n📉 *Nuevo Saldo:* *$${nuevoSaldoFinal.toFixed(2)}*\n🔢 *Cuotas Pendientes:* ${cuotasPendientes} de ${cuotasTotales}\n${infoMetodoWA}\n━━━━━━━━━━━━━━━━━━━━\n🛡️ _Su historial y saldo han sido recalculados automáticamente._\n🙏 Lamentamos las molestias. ¡Gracias por su confianza!\n\n🚫 _Mensaje automático — Por favor no responder._`;
+            const msjActualizacionWA = `🏛️ *SISTEMA ALPHA — COMPROBANTE DE AJUSTE*\n📅 _${fechaHoraTxt}_\n━━━━━━━━━━━━━━━━━━━━\n🆔 *Ref:* \`${refFinal} | ${creText}\`\n👤 *Cliente:* ${nombre}\n\n✏️ *CORRECCIÓN EN HISTORIAL DE PAGOS*\nEstimado cliente, tras nuestra auditoría de caja hemos actualizado los datos de su pago para mantener su cuenta al día:\n\n🔄 *Pago Corregido:* #${numPago}\n🔸 *Monto Anterior:* ~$${montoAnterior.toFixed(2)}~\n✅ *Monto Corregido:* *$${nuevoMonto.toFixed(2)}*\n📉 *Nuevo Saldo:* *$${nuevoSaldoFinal.toFixed(2)}*\n🔢 *Cuotas Pendientes:* ${cuotasPendientes} de ${cuotasTotales}\n${infoMetodoWA}\n👑 *Autorizado por:* GERENCIA (Administración)\n━━━━━━━━━━━━━━━━━━━━\n🛡️ _Su historial y saldo han sido recalculados automáticamente._\n🙏 Lamentamos las molestias. ¡Gracias por su confianza!\n\n🚫 _Mensaje automático — Por favor no responder._`;
 
             await window.enviarComunicacionAlpha({
                 canal: canalElegido,
@@ -908,11 +929,11 @@ async function editarAbono(idAbono) {
                 mensajeSMS: msjActualizacionSMS,
                 mensajeWA: msjActualizacionWA,
                 copiaGerenteSMS: true,
-                etiquetaCopiaGerente: '[COPIA EDICIÓN ABONO]'
+                etiquetaCopiaGerente: '[COPIA EDICIÓN ABONO - GERENCIA]'
             });
         }
 
-        alert("✅ Abono editado, saldos, cajas y FECHAS recalculadas exitosamente.");
+        alert('✅ Abono editado, saldos, cajas y FECHAS recalculadas exitosamente.');
 
         if (creditoSeleccionadoCobro) {
             await cargarEstadoCuentaCredito(creditoSeleccionadoCobro.id);
@@ -923,24 +944,25 @@ async function editarAbono(idAbono) {
         }
 
     } catch (error) {
-        alert("❌ Error al editar el abono: " + error.message);
+        alert('❌ Error al editar el abono: ' + error.message);
     }
 }
 
 // -------------------------------------------------------------------------
-// 🚫 2. ELIMINAR ABONO (Auditoría Avanzada + Ajuste Cajas + SMS + REVERSA FECHAS)
-// -------------------------------------------------------------------------
-// -------------------------------------------------------------------------
-// 🚫 2. ELIMINAR ABONO (Bóveda + Cajas + Fechas + Central Unificada)
+// 🚫 2. ELIMINAR ABONO (EXCLUSIVO GERENCIA)
 // -------------------------------------------------------------------------
 async function eliminarAbono(idAbono) {
+    if (!esGerentePagosAlpha()) {
+        alert('🔒 Acceso restringido: solo Gerencia tiene permiso para eliminar abonos.');
+        return;
+    }
+
     const idNum = parseInt(idAbono);
     const esValido = await validarRegla24HorasAbono(idNum);
     if (!esValido) return;
 
-    if (!confirm("⚠️ ALERTA DE AUDITORÍA GERENCIAL ⚠️\n\n¿Estás absolutamente seguro de ELIMINAR este abono de la historia?\nEl saldo de la deuda del cliente volverá a subir y las cajas se ajustarán.")) return;
+    if (!confirm('⚠️ ALERTA DE AUDITORÍA GERENCIAL ⚠️\n\n¿Estás absolutamente seguro de ELIMINAR este abono de la historia?\nEl saldo de la deuda del cliente volverá a subir y las cajas se ajustarán.')) return;
 
-    // 🪟 NUEVA VENTANA MODERNA DE 4 BOTONES (Reemplaza al confirm viejo)
     const cliModal = creditoSeleccionadoCobro?.clientes || {};
     const nombreModal = `${cliModal.nombres || ''} ${cliModal.apellidos || ''}`.trim().toUpperCase();
     const abonoPrev = (abonosClienteActual || []).find(a => a.id == idNum);
@@ -956,9 +978,10 @@ async function eliminarAbono(idAbono) {
         })
         : 'ninguno';
 
+    const db = getDbPagos();
+
     try {
-        // 🔥 EXTRAER EL 'CRE' DESDE LA PANTALLA ANTES DE BORRAR Y LIMPIAR CORCHETES
-        let creText = "CRE # ?";
+        let creText = 'CRE # ?';
         const lblRef = document.getElementById('lbl-recaudacion-ref');
         if (lblRef && lblRef.innerText) {
             const match = lblRef.innerText.match(/CRE\s*#[^|]+/);
@@ -969,22 +992,25 @@ async function eliminarAbono(idAbono) {
             }
         }
 
-        // 1. PRIMERO: Recuperamos los datos del abono original
-        const { data: abonoABorrar, error: errLectura } = await supabaseClient
+        const { data: abonoABorrar, error: errLectura } = await db
             .from('historial_pagos')
             .select('*')
             .eq('id', idNum)
             .single();
 
         if (errLectura || !abonoABorrar) {
-            alert("⚠️ Error: No se pudo leer el abono para su auditoría.");
+            alert('⚠️ Error: No se pudo leer el abono para su auditoría.');
             return;
         }
 
-        const { data: creditoAct } = await supabaseClient.from('creditos').select('*').eq('id', abonoABorrar.id_credito).single();
+        const { data: creditoAct } = await db.from('creditos').select('*').eq('id', abonoABorrar.id_credito).single();
 
-        // 2. SEGUNDO: Guardamos TODO en la Bóveda de Eliminados (Papelera)
-        const { error: errAuditoria } = await supabaseClient
+        if (creditoAct && creditoAct.cobrador_id !== null) {
+            alert('⚠️ Este abono pertenece a la caja de un cobrador y no puede anularse sobre la Bóveda Matriz.');
+            return;
+        }
+
+        const { error: errAuditoria } = await db
             .from('auditoria_pagos_eliminados')
             .insert([{
                 id_credito: abonoABorrar.id_credito,
@@ -997,24 +1023,20 @@ async function eliminarAbono(idAbono) {
             }]);
 
         if (errAuditoria) {
-            alert("⚠️ Error: No se pudo guardar el respaldo. Anulación cancelada.");
+            alert('⚠️ Error: No se pudo guardar el respaldo. Anulación cancelada.');
             return;
         }
 
-        // 3. TERCERO: Eliminamos de la tabla activa
-        const { error: errBorrado } = await supabaseClient.from('historial_pagos').delete().eq('id', idNum);
+        const { error: errBorrado } = await db.from('historial_pagos').delete().eq('id', idNum);
         if (errBorrado) throw errBorrado;
 
-        // =================================================================
-        // 🔥 MAGIA DE AUDITORÍA: REVERTIR EL CAPITAL EN CAJA
-        // =================================================================
         const capitalReversar = parseFloat(abonoABorrar.monto_capital || 0);
 
         if (capitalReversar > 0) {
             const metodoPago = abonoABorrar.forma_pago || 'efectivo';
             const tipoCaja = (metodoPago.toLowerCase() === 'transferencia' || metodoPago.toLowerCase() === 'banco') ? 'banco' : 'efectivo';
 
-            const { data: cajasTarget, error: errCajas } = await supabaseClient
+            const { data: cajasTarget, error: errCajas } = await db
                 .from('cajas_capital')
                 .select('id, saldo_actual')
                 .eq('tipo', tipoCaja)
@@ -1024,14 +1046,14 @@ async function eliminarAbono(idAbono) {
             if (!errCajas && cajasTarget && cajasTarget.length > 0) {
                 const cajaId = cajasTarget[0].id;
                 const saldoActualCaja = parseFloat(cajasTarget[0].saldo_actual || 0);
-                const nuevoSaldoCaja = saldoActualCaja - capitalReversar;
+                const nuevoSaldoCaja = redondearMonedaPago(saldoActualCaja - capitalReversar);
 
-                await supabaseClient.from('cajas_capital').update({ saldo_actual: nuevoSaldoCaja }).eq('id', cajaId);
+                await db.from('cajas_capital').update({ saldo_actual: nuevoSaldoCaja }).eq('id', cajaId);
 
                 const cliInfo = creditoSeleccionadoCobro.clientes || {};
                 const nomCliente = `${cliInfo.nombres || ''} ${cliInfo.apellidos || ''}`.toUpperCase().trim();
 
-                await supabaseClient.from('historial_capital').insert([{
+                await db.from('historial_capital').insert([{
                     caja_id: cajaId,
                     monto: -capitalReversar,
                     concepto: `REVERSO DE ANULACIÓN: Abono #${abonoABorrar.numero_pago} | ${creText} | ${nomCliente} (Eliminado)`
@@ -1039,14 +1061,11 @@ async function eliminarAbono(idAbono) {
             }
         }
 
-        // =================================================================
-        // 🚀 🔥 RECALCULAR FECHA DE VENCIMIENTO (SISTEMA DELTA ALPHA) 🔥
-        // =================================================================
         if (creditoAct) {
             try {
                 const oldMonto = parseFloat(abonoABorrar.abono_total || 0);
 
-                const { data: todosPagosActuales } = await supabaseClient
+                const { data: todosPagosActuales } = await db
                     .from('historial_pagos')
                     .select('abono_total')
                     .eq('id_credito', creditoAct.id);
@@ -1055,6 +1074,10 @@ async function eliminarAbono(idAbono) {
                 if (todosPagosActuales) {
                     pagadoTotalActualizado = todosPagosActuales.reduce((acc, p) => acc + parseFloat(p.abono_total || 0), 0);
                 }
+
+                const saldoConMoraCalc = parseFloat(creditoAct.total_pagar) + parseFloat(creditoAct.monto_mora || 0);
+                const nuevoSaldoBD = Math.max(0, redondearMonedaPago(saldoConMoraCalc - pagadoTotalActualizado));
+                await db.from('creditos').update({ saldo_pendiente: nuevoSaldoBD }).eq('id', creditoAct.id);
 
                 const totalPagadoAntes = pagadoTotalActualizado + oldMonto;
 
@@ -1093,7 +1116,7 @@ async function eliminarAbono(idAbono) {
 
                     const nuevaFechaCalculada = fechaObj.toISOString().split('T')[0];
 
-                    await supabaseClient
+                    await db
                         .from('creditos')
                         .update({ fecha_vencimiento_actual: nuevaFechaCalculada })
                         .eq('id', creditoAct.id);
@@ -1101,19 +1124,16 @@ async function eliminarAbono(idAbono) {
                     if (creditoSeleccionadoCobro) creditoSeleccionadoCobro.fecha_vencimiento_actual = nuevaFechaCalculada;
                 }
             } catch (errorFecha) {
-                console.error("Error al recalcular la fecha en eliminación:", errorFecha);
+                console.error('Error al recalcular la fecha en eliminación:', errorFecha);
             }
         }
 
-        // =================================================================
-        // 📡 NOTIFICACIÓN UNIFICADA DE ANULACIÓN (WHATSAPP / SMS / AMBOS)
-        // =================================================================
         if (canalElegido !== 'ninguno' && creditoAct) {
             const cli = creditoSeleccionadoCobro.clientes || {};
             let numeroCliente = cli.whatsapp;
 
             if (!numeroCliente) {
-                const { data: infoDB } = await supabaseClient.from('clientes').select('whatsapp').eq('id', creditoAct.cliente_id).single();
+                const { data: infoDB } = await db.from('clientes').select('whatsapp').eq('id', creditoAct.cliente_id).single();
                 if (infoDB && infoDB.whatsapp) numeroCliente = infoDB.whatsapp;
             }
 
@@ -1123,16 +1143,7 @@ async function eliminarAbono(idAbono) {
             const u4 = (cli.cedula || '').trim().slice(-4);
             const refFinal = `${iN}${iA}-${u4}`.toUpperCase();
 
-            const ahora = new Date();
-            const dias = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
-            const meses = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
-
-            let horas = ahora.getHours();
-            const minutos = String(ahora.getMinutes()).padStart(2, '0');
-            const ampm = horas >= 12 ? 'p.m.' : 'a.m.';
-            horas = horas % 12 || 12;
-
-            const fechaHoraTxt = `${dias[ahora.getDay()]} ${String(ahora.getDate()).padStart(2, '0')}/${meses[ahora.getMonth()]}/${ahora.getFullYear()} | ${String(horas).padStart(2, '0')}:${minutos} ${ampm}`;
+            const fechaHoraTxt = formatearFechaPagoAlpha(new Date(), ' | ', false);
 
             const montoReversado = parseFloat(abonoABorrar.abono_total || 0);
             const nuevoSaldoFinal = parseFloat(creditoSeleccionadoCobro.saldoNeto) + montoReversado;
@@ -1151,11 +1162,9 @@ async function eliminarAbono(idAbono) {
                 infoMetodoWA += `\n🏦 *Banco:* ${abonoABorrar.detalles_banco}`;
             }
 
-            // 📲 Formato Compacto para SMS
-            const msjAnulacionSMS = `=== SISTEMA ALPHA (Anulación Oficial) ===\n${fechaHoraTxt}\n\n🆔 Ref: ${refFinal} | ${creText}\n👤 Cliente: ${nombre}\n\nPor transparencia y control de auditoría, te notificamos que el siguiente abono ha sido ELIMINADO del sistema por una corrección interna.\n\n❌ Pago Anulado: #${abonoABorrar.numero_pago}\n💰 Monto Reversado: $${montoReversado.toFixed(2)}\n📈 Saldo Restablecido: $${nuevoSaldoFinal.toFixed(2)}\n🔢 Cuotas Pendientes: ${cuotasPendientes}/${cuotasTotales}\n${infoMetodoSMS}\n\nTu cuenta está protegida. Conserva este msj.\n🚫 NO RESPONDER A ESTE MENSAJE.`;
+            const msjAnulacionSMS = `=== SISTEMA ALPHA (Anulación Oficial) ===\n${fechaHoraTxt}\n\n🆔 Ref: ${refFinal} | ${creText}\n👤 Cliente: ${nombre}\n\nPor transparencia y control de auditoría, te notificamos que el siguiente abono ha sido ELIMINADO del sistema por una corrección interna.\n\n❌ Pago Anulado: #${abonoABorrar.numero_pago}\n💰 Monto Reversado: $${montoReversado.toFixed(2)}\n📈 Saldo Restablecido: $${nuevoSaldoFinal.toFixed(2)}\n🔢 Cuotas Pendientes: ${cuotasPendientes}/${cuotasTotales}\n${infoMetodoSMS}\n👑 Autorizado: GERENCIA (Administración)\n\nTu cuenta está protegida. Conserva este msj.\n🚫 NO RESPONDER A ESTE MENSAJE.`;
 
-            // 💬 Formato Ejecutivo Enriquecido para WhatsApp
-            const msjAnulacionWA = `🏛️ *SISTEMA ALPHA — ANULACIÓN OFICIAL*\n📅 _${fechaHoraTxt}_\n━━━━━━━━━━━━━━━━━━━━\n🆔 *Ref:* \`${refFinal} | ${creText}\`\n👤 *Cliente:* ${nombre}\n\n🚫 *COMPROBANTE DE ANULACIÓN DE PAGO*\nPor transparencia y control de auditoría, le notificamos que el siguiente abono ha sido *ELIMINADO* del sistema tras una corrección interna:\n\n❌ *Pago Anulado:* #${abonoABorrar.numero_pago}\n💸 *Monto Reversado:* ~$${montoReversado.toFixed(2)}~\n📈 *Saldo Restablecido:* *$${nuevoSaldoFinal.toFixed(2)}*\n🔢 *Cuotas Pendientes:* ${cuotasPendientes} de ${cuotasTotales}\n${infoMetodoWA}\n━━━━━━━━━━━━━━━━━━━━\n🛡️ _Su cuenta está protegida y su saldo fue restablecido automáticamente._\n📌 Conserve este comprobante para su respaldo.\n\n🚫 _Mensaje automático — Por favor no responder._`;
+            const msjAnulacionWA = `🏛️ *SISTEMA ALPHA — ANULACIÓN OFICIAL*\n📅 _${fechaHoraTxt}_\n━━━━━━━━━━━━━━━━━━━━\n🆔 *Ref:* \`${refFinal} | ${creText}\`\n👤 *Cliente:* ${nombre}\n\n🚫 *COMPROBANTE DE ANULACIÓN DE PAGO*\nPor transparencia y control de auditoría, le notificamos que el siguiente abono ha sido *ELIMINADO* del sistema tras una corrección interna:\n\n❌ *Pago Anulado:* #${abonoABorrar.numero_pago}\n💸 *Monto Reversado:* ~$${montoReversado.toFixed(2)}~\n📈 *Saldo Restablecido:* *$${nuevoSaldoFinal.toFixed(2)}*\n🔢 *Cuotas Pendientes:* ${cuotasPendientes} de ${cuotasTotales}\n${infoMetodoWA}\n👑 *Autorizado por:* GERENCIA (Administración)\n━━━━━━━━━━━━━━━━━━━━\n🛡️ _Su cuenta está protegida y su saldo fue restablecido automáticamente._\n📌 Conserve este comprobante para su respaldo.\n\n🚫 _Mensaje automático — Por favor no responder._`;
 
             await window.enviarComunicacionAlpha({
                 canal: canalElegido,
@@ -1164,15 +1173,15 @@ async function eliminarAbono(idAbono) {
                 mensajeSMS: msjAnulacionSMS,
                 mensajeWA: msjAnulacionWA,
                 copiaGerenteSMS: true,
-                etiquetaCopiaGerente: '[COPIA ANULACIÓN ABONO]'
+                etiquetaCopiaGerente: '[COPIA ANULACIÓN ABONO - GERENCIA]'
             });
         }
 
         if (creditoSeleccionadoCobro.estado === 'finalizado') {
-            await supabaseClient.from('creditos').update({ estado: 'activo' }).eq('id', creditoSeleccionadoCobro.id);
+            await db.from('creditos').update({ estado: 'activo' }).eq('id', creditoSeleccionadoCobro.id);
         }
 
-        alert("✅ Abono borrado y FECHAS recalculadas. Respaldado en la bóveda de eliminados.");
+        alert('✅ Abono borrado y FECHAS recalculadas. Respaldado en la bóveda de eliminados.');
 
         if (creditoSeleccionadoCobro) {
             await cargarEstadoCuentaCredito(creditoSeleccionadoCobro.id);
@@ -1183,18 +1192,23 @@ async function eliminarAbono(idAbono) {
         }
 
     } catch (error) {
-        alert("❌ Error al procesar la anulación: " + error.message);
+        alert('❌ Error al procesar la anulación: ' + error.message);
     }
 }
 
 // -------------------------------------------------------------------------
-// 📩 3. REENVIAR RECIBO DE ABONO (IMAGEN EN WHATSAPP + SMS + CENTRAL ALPHA)
+// 📩 3. REENVIAR RECIBO DE ABONO (IMAGEN EN WHATSAPP + SMS + FIRMA)
 // -------------------------------------------------------------------------
 async function reenviarReciboAbono(idAbono) {
-    // 1. Buscamos el abono específico dentro de nuestra lista en memoria
     const abono = abonosClienteActual.find(a => a.id == idAbono);
     if (!abono) {
-        alert("⚠️ Error: No se encontró la información de este abono en el sistema.");
+        alert('⚠️ Error: No se encontró la información de este abono en el sistema.');
+        return;
+    }
+
+    const firma = obtenerFirmaCobroPagosAlpha();
+    if (firma.esCobrador && String(creditoSeleccionadoCobro?.cobrador_id) !== String(firma.cobradorId)) {
+        alert('🔒 No tienes permiso para reenviar recibos fuera de tu ruta.');
         return;
     }
 
@@ -1202,7 +1216,6 @@ async function reenviarReciboAbono(idAbono) {
     const cli = creditoSeleccionadoCobro.clientes || {};
     const nombre = `${cli.nombres || ''} ${cli.apellidos || ''}`.trim().toUpperCase();
 
-    // 2. 🪟 VENTANA MODERNA DE 4 BOTONES (Si elige "No enviar", salimos de una vez)
     const canalElegido = typeof window.elegirCanalComunicacionAlpha === 'function'
         ? await window.elegirCanalComunicacionAlpha({
             titulo: `Reenviar comprobante — Pago #${numPago}`,
@@ -1213,7 +1226,6 @@ async function reenviarReciboAbono(idAbono) {
 
     if (canalElegido === 'ninguno') return;
 
-    // 3. Decisión de cobro de $0.50 o cortesía
     const cobrarCosto = confirm(`¿Deseas incluir el recargo por reenvío del Pago #${numPago}?\n\n• Presione [ACEPTAR] si le va a cobrar los 0.50 ctv al cliente.\n• Presione [CANCELAR] si prefiere enviarlo totalmente GRATIS (Ayuda Social).`);
 
     const encabezadoSMS = cobrarCosto
@@ -1221,13 +1233,13 @@ async function reenviarReciboAbono(idAbono) {
         : `=== SISTEMA ALPHA (Copia) ===`;
 
     try {
-        // 4. Extracción directa y segura del número desde memoria o Supabase
+        const db = getDbPagos();
         let numeroCliente = cli.whatsapp;
 
         if (!numeroCliente) {
             const idBuscado = creditoSeleccionadoCobro.cliente_id || cli.id;
             if (idBuscado) {
-                const { data: infoClienteDB } = await supabaseClient
+                const { data: infoClienteDB } = await db
                     .from('clientes')
                     .select('whatsapp')
                     .eq('id', idBuscado)
@@ -1244,13 +1256,12 @@ async function reenviarReciboAbono(idAbono) {
             return;
         }
 
-        // 5. Reconstrucción de la Referencia y CRE cifrado
         const iN = (cli.nombres || '').trim().charAt(0);
         const iA = (cli.apellidos || '').trim().charAt(0);
         const u4 = (cli.cedula || '').trim().slice(-4);
         const refFinal = `${iN}${iA}-${u4}`.toUpperCase();
 
-        let creText = "CRE # ?";
+        let creText = 'CRE # ?';
         const lblRef = document.getElementById('lbl-recaudacion-ref');
         if (lblRef && lblRef.innerText) {
             const match = lblRef.innerText.match(/CRE\s*#[^|]+/);
@@ -1261,19 +1272,9 @@ async function reenviarReciboAbono(idAbono) {
             }
         }
 
-        // 6. Fecha y hora exacta del abono original
         const fPago = new Date(abono.fecha_pago);
-        const dias = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
-        const meses = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+        const fechaHoraSMS = formatearFechaPagoAlpha(abono.fecha_pago, ' | ', false);
 
-        let horas = fPago.getHours();
-        const minutos = String(fPago.getMinutes()).padStart(2, '0');
-        const ampm = horas >= 12 ? 'p.m.' : 'a.m.';
-        horas = horas % 12 || 12;
-
-        const fechaHoraSMS = `${dias[fPago.getDay()]} ${String(fPago.getDate()).padStart(2, '0')}/${meses[fPago.getMonth()]}/${fPago.getFullYear()} | ${String(horas).padStart(2, '0')}:${minutos} ${ampm}`;
-
-        // 7. Matemática reconstructiva: saldo y cuotas en ESE momento exacto
         const pagosHastaAqui = abonosClienteActual.filter(a => new Date(a.fecha_pago) <= fPago);
         const totalPagadoHastaAqui = pagosHastaAqui.reduce((sum, a) => sum + parseFloat(a.abono_total || 0), 0);
 
@@ -1293,10 +1294,8 @@ async function reenviarReciboAbono(idAbono) {
             infoMetodo += `\n🏦 Banco: ${abono.detalles_banco}`;
         }
 
-        // 8. 📲 Texto compacto para SMS
-        const msjAbonoSMS = `${encabezadoSMS}\n${fechaHoraSMS}\n\n🆔 Ref: ${refFinal} | ${creText}\n👤 Cliente: ${nombre}\n\nHola, aquí tienes el respaldo de tu abono.\n\n✅ Pago: #${numPago}\n💰 Monto: $${parseFloat(abono.abono_total).toFixed(2)}\n📊 Saldo: $${saldoEnEseMomento.toFixed(2)}\n🔢 N° de Cuotas: ${cuotasPendientes}/${cuotasTotales}\n${infoMetodo}\n\nConserva este msj. ¡Gracias!\n🚫 POR FAVOR, NO RESPONDER A ESTE MENSAJE.`;
+        const msjAbonoSMS = `${encabezadoSMS}\n${fechaHoraSMS}\n\n🆔 Ref: ${refFinal} | ${creText}\n👤 Cliente: ${nombre}\n\nHola, aquí tienes el respaldo de tu abono.\n\n✅ Pago: #${numPago}\n💰 Monto: $${parseFloat(abono.abono_total).toFixed(2)}\n📊 Saldo: $${saldoEnEseMomento.toFixed(2)}\n🔢 N° de Cuotas: ${cuotasPendientes}/${cuotasTotales}\n${infoMetodo}\n${firma.icono} Atendido: ${firma.etiquetaFirma}\n\nConserva este msj. ¡Gracias!\n🚫 POR FAVOR, NO RESPONDER A ESTE MENSAJE.`;
 
-        // 9. 🖼️ Tarjeta en imagen + pie de foto ejecutivo para WhatsApp
         let imgBase64 = null;
         let pieFotoWA = '';
 
@@ -1313,7 +1312,8 @@ async function reenviarReciboAbono(idAbono) {
                 cuotasTotales,
                 metodo: metodoPago,
                 detallesBanco: esTransferencia ? abono.detalles_banco : '',
-                esCancelacionTotal: saldoEnEseMomento <= 0
+                esCancelacionTotal: saldoEnEseMomento <= 0,
+                firmaEmisor: firma.etiquetaFirma
             });
 
             const lineaCostoWA = cobrarCosto
@@ -1323,11 +1323,10 @@ async function reenviarReciboAbono(idAbono) {
                 ? `\n🏦 *Banco / Comprobante:* ${abono.detalles_banco}`
                 : '';
 
-            pieFotoWA = `📄 *SISTEMA ALPHA — COPIA DE COMPROBANTE*\n━━━━━━━━━━━━━━━━━━━━\nHola *${cli.nombres || nombre}*, aquí tiene el respaldo oficial de su *Pago #${numPago}*.\n\n${lineaCostoWA}${lineaBancoWA}\n━━━━━━━━━━━━━━━━━━━━\n📌 _Conserve esta imagen para su control._\n🚫 _Mensaje automático — Por favor no responder._`;
+            pieFotoWA = `📄 *SISTEMA ALPHA — COPIA DE COMPROBANTE*\n━━━━━━━━━━━━━━━━━━━━\nHola *${cli.nombres || nombre}*, aquí tiene el respaldo oficial de su *Pago #${numPago}*.\n\n${lineaCostoWA}${lineaBancoWA}\n${firma.icono} *Atendido por:* ${firma.etiquetaFirma}\n━━━━━━━━━━━━━━━━━━━━\n📌 _Conserve esta imagen para su control._\n🚫 _Mensaje automático — Por favor no responder._`;
         }
 
-        // 10. 🚀 Despacho unificado por la Central Alpha
-        const estadoCobro = cobrarCosto ? "COBRADO $0.50" : "GRATIS";
+        const estadoCobro = cobrarCosto ? 'COBRADO $0.50' : 'GRATIS';
         await window.enviarComunicacionAlpha({
             canal: canalElegido,
             telefono: numeroCliente,
@@ -1336,16 +1335,14 @@ async function reenviarReciboAbono(idAbono) {
             mensajeWA: pieFotoWA,
             imagenBase64: imgBase64,
             copiaGerenteSMS: true,
-            etiquetaCopiaGerente: `[AVISO REENVÍO ABONO - ${estadoCobro}]`
+            etiquetaCopiaGerente: `[AVISO REENVÍO ABONO ${estadoCobro} - ${firma.etiquetaCopia}]`
         });
 
     } catch (err) {
-        alert("Error al procesar el reenvío de abono: " + err.message);
+        alert('Error al procesar el reenvío de abono: ' + err.message);
     }
 }
-// =========================================================================
-// ⚡ SIMULADOR DE ENRUTAMIENTO EN VIVO (REGLA DE ORO ALPHA + BYPASS CONVENIOS)
-// =========================================================================
+
 // =========================================================================
 // ⚡ SIMULADOR DE ENRUTAMIENTO EN VIVO (REGLA DE ORO ALPHA PURA)
 // =========================================================================
@@ -1353,33 +1350,31 @@ function simularEnrutamientoFlujo(valor) {
     const monto = parseFloat(valor);
     if (isNaN(monto) || monto <= 0 || !creditoSeleccionadoCobro) return;
 
-    // 🔥 REGLA DE ORO ALPHA: La mora es pura ganancia, se suma al interés esperado
     const moraExtra = parseFloat(creditoSeleccionadoCobro.monto_mora) || 0;
-    const interesFaltantePorAsegurar = (interesTotalPactado + moraExtra) - interesYaPagado;
-    
-    let destinoInteres = 0; 
+    const interesFaltantePorAsegurar = redondearMonedaPago((interesTotalPactado + moraExtra) - interesYaPagado);
+
+    let destinoInteres = 0;
     let destinoCapital = 0;
 
     if (interesFaltantePorAsegurar > 0) {
         if (monto <= interesFaltantePorAsegurar) {
-            destinoInteres = monto; 
+            destinoInteres = monto;
             destinoCapital = 0;
             document.getElementById('sim-leyenda-fase').innerHTML = `👑 FASE 1: Asegurando Utilidades ($${(interesFaltantePorAsegurar - monto).toFixed(2)} restantes)`;
-            document.getElementById('sim-leyenda-fase').style.color = "#ca8a04";
+            document.getElementById('sim-leyenda-fase').style.color = '#ca8a04';
         } else {
             destinoInteres = interesFaltantePorAsegurar;
             destinoCapital = monto - interesFaltantePorAsegurar;
             document.getElementById('sim-leyenda-fase').innerHTML = `🚀 FRONTERA CRUZADA! Excedente ($${destinoCapital.toFixed(2)}) repone Capital.`;
-            document.getElementById('sim-leyenda-fase').style.color = "#0284c7";
+            document.getElementById('sim-leyenda-fase').style.color = '#0284c7';
         }
     } else {
-        destinoInteres = 0; 
+        destinoInteres = 0;
         destinoCapital = monto;
-        document.getElementById('sim-leyenda-fase').innerText = "🛡️ FASE 2: Interés blindado. Todo repone tu Capital.";
-        document.getElementById('sim-leyenda-fase').style.color = "#10b981";
+        document.getElementById('sim-leyenda-fase').innerText = '🛡️ FASE 2: Interés blindado. Todo repone tu Capital.';
+        document.getElementById('sim-leyenda-fase').style.color = '#10b981';
     }
 
-    // Dibujamos los números finales en pantalla
     document.getElementById('sim-boveda-interes').innerText = `$${destinoInteres.toFixed(2)}`;
     document.getElementById('sim-boveda-capital').innerText = `$${destinoCapital.toFixed(2)}`;
 }
@@ -1403,30 +1398,47 @@ function cambiarMetodoPago(metodo) {
         cajaDetalles.style.display = 'block'; inputMetodo.value = 'transferencia';
     }
 }
+
 // =========================================================================
-// 🚀 INYECCIÓN OFICIAL DE COBRO A LA BASE DE DATOS, TICKET Y NOTIFICACIÓN SMS
-// =========================================================================
-// =========================================================================
-// 🚀 INYECCIÓN OFICIAL DE COBRO A LA BASE DE DATOS, TICKET Y NOTIFICACIÓN
+// 🚀 INYECCIÓN OFICIAL DE COBRO (GERENTE + COBRADOR AISLADO CON DOBLE BÓVEDA)
 // =========================================================================
 async function procesarCobroOficial() {
-    const montoInput = parseFloat(document.getElementById('monto-cobro-input').value);
+    if (procesandoCobroAlpha) return;
+
+    if (!window.sesionAlpha) {
+        alert('🔒 Debe iniciar sesión para registrar pagos.');
+        return;
+    }
+
+    const montoInput = redondearMonedaPago(document.getElementById('monto-cobro-input').value);
     const metodoPago = document.getElementById('metodo-pago-seleccionado').value;
     const detallesBanco = document.getElementById('input-detalles-banco').value.trim();
 
     if (isNaN(montoInput) || montoInput <= 0 || !creditoSeleccionadoCobro) {
-        alert("⚠️ Por favor introduce un monto de abono válido.");
+        alert('⚠️ Por favor introduce un monto de abono válido.');
+        return;
+    }
+
+    const esCobrador = esCobradorPagosAlpha();
+    const firma = obtenerFirmaCobroPagosAlpha();
+
+    // 🔒 CANDADO DE GAVETA ANTES DE TOCAR BASE DE DATOS
+    if (esCobrador && String(creditoSeleccionadoCobro.cobrador_id) !== String(firma.cobradorId)) {
+        alert('🔒 Operación bloqueada: este crédito no pertenece a tu ruta asignada.');
+        return;
+    }
+    if (!esCobrador && creditoSeleccionadoCobro.cobrador_id !== null) {
+        alert('⚠️ Este crédito pertenece a la ruta de un cobrador. Si desea cobrarlo desde Gerencia, traspase primero la cartera.');
         return;
     }
 
     if (metodoPago === 'transferencia' && detallesBanco === '') {
-        alert("⚠️ Seleccionaste Transferencia. Por favor ingresa los datos del banco o comprobante.");
+        alert('⚠️ Seleccionaste Transferencia. Por favor ingresa los datos del banco o comprobante.');
         return;
     }
 
-    // 🔥 REGLA DE ORO ALPHA: Calculamos el límite real sumando la mora al saldo
     const moraExtra = parseFloat(creditoSeleccionadoCobro.monto_mora) || 0;
-    const saldoRealTotal = parseFloat(creditoSeleccionadoCobro.saldoNeto) + moraExtra;
+    const saldoRealTotal = redondearMonedaPago(parseFloat(creditoSeleccionadoCobro.saldoNeto) + moraExtra);
 
     if (montoInput > saldoRealTotal) {
         alert(`⚠️ Alerta: El abono no puede ser mayor al saldo pendiente actual ($${saldoRealTotal.toFixed(2)}).`);
@@ -1436,7 +1448,6 @@ async function procesarCobroOficial() {
     const confirmar = confirm(`¿Estás seguro de registrar un cobro de $${montoInput.toFixed(2)} en ${metodoPago.toUpperCase()}?`);
     if (!confirmar) return;
 
-    // 🪟 NUEVA VENTANA MODERNA DE 4 BOTONES (Reemplaza al prompt viejo)
     const cliModal = creditoSeleccionadoCobro.clientes || {};
     const nombreModal = `${cliModal.nombres || ''} ${cliModal.apellidos || ''}`.trim().toUpperCase();
     const canalElegido = typeof window.elegirCanalComunicacionAlpha === 'function'
@@ -1449,9 +1460,11 @@ async function procesarCobroOficial() {
     const enviarWhatsApp = (canalElegido === 'whatsapp' || canalElegido === 'ambos');
     const enviarSMS = (canalElegido === 'sms' || canalElegido === 'ambos');
 
+    procesandoCobroAlpha = true;
+    const db = getDbPagos();
+
     try {
-        // 🌟 MAGIA 1: Traemos todos los pagos previos de la BD para sumar los pedacitos
-        const { data: pagosPrevios } = await supabaseClient
+        const { data: pagosPrevios } = await db
             .from('historial_pagos')
             .select('abono_total')
             .eq('id_credito', creditoSeleccionadoCobro.id);
@@ -1462,26 +1475,28 @@ async function procesarCobroOficial() {
         }
         const numeroNuevoPago = (pagosPrevios ? pagosPrevios.length : 0) + 1;
 
-        // 🔥 REGLA DE ORO ALPHA: Asignamos la mora a la Bóveda de Interés
-        const interesFaltantePorAsegurar = (interesTotalPactado + moraExtra) - interesYaPagado;
-        let finalInteres = 0; let finalCapital = 0;
+        // 🔥 REGLA DE ORO ALPHA: Primero asegura Interés + Mora, excedente va a Capital
+        const interesFaltantePorAsegurar = redondearMonedaPago((interesTotalPactado + moraExtra) - interesYaPagado);
+        let finalInteres = 0;
+        let finalCapital = 0;
 
         if (interesFaltantePorAsegurar > 0) {
             if (montoInput <= interesFaltantePorAsegurar) {
                 finalInteres = montoInput;
             } else {
                 finalInteres = interesFaltantePorAsegurar;
-                finalCapital = montoInput - interesFaltantePorAsegurar;
+                finalCapital = redondearMonedaPago(montoInput - interesFaltantePorAsegurar);
             }
         } else {
             finalCapital = montoInput;
         }
 
-        // 1. REGISTRAR EL PAGO EN EL HISTORIAL
-        const { error: errorHistorial } = await supabaseClient
+        // 1. REGISTRAR EL PAGO EN historial_pagos (CON cobrador_id)
+        const { data: pagoInsertado, error: errorHistorial } = await db
             .from('historial_pagos')
             .insert([{
                 id_credito: creditoSeleccionadoCobro.id,
+                cobrador_id: esCobrador ? firma.cobradorId : null,
                 abono_total: montoInput,
                 monto_interes: finalInteres,
                 monto_capital: finalCapital,
@@ -1489,73 +1504,178 @@ async function procesarCobroOficial() {
                 detalles_banco: detallesBanco,
                 fecha_pago: new Date().toISOString(),
                 numero_pago: numeroNuevoPago
-            }]);
+            }])
+            .select('id')
+            .single();
 
         if (errorHistorial) throw errorHistorial;
 
-        // =================================================================
-        // 🔥 MAGIA DE CAPITAL: INYECTAR EL RETORNO DE CAPITAL A LAS CAJAS
-        // =================================================================
-        if (finalCapital > 0) {
-            const tipoCaja = metodoPago === 'transferencia' ? 'banco' : 'efectivo';
+        const cli = creditoSeleccionadoCobro.clientes || {};
+        const nombreCliente = `${cli.nombres || ''} ${cli.apellidos || ''}`.toUpperCase().trim();
 
-            const { data: cajasTarget, error: errCajas } = await supabaseClient
-                .from('cajas_capital')
-                .select('id, saldo_actual')
-                .eq('tipo', tipoCaja)
-                .order('id', { ascending: true })
-                .limit(1);
+        let creTextHistorial = 'CRE # ?';
+        const lblRefH = document.getElementById('lbl-recaudacion-ref');
+        if (lblRefH && lblRefH.innerText) {
+            const matchH = lblRefH.innerText.match(/CRE\s*#[^|]+/);
+            if (matchH) {
+                const textoCrudoH = matchH[0].trim();
+                const matchLetraH = textoCrudoH.match(/\[.*?\]/);
+                creTextHistorial = matchLetraH ? `CRE #${matchLetraH[0]}` : textoCrudoH;
+            }
+        }
 
-            if (!errCajas && cajasTarget && cajasTarget.length > 0) {
-                const cajaId = cajasTarget[0].id;
-                const saldoActualCaja = parseFloat(cajasTarget[0].saldo_actual || 0);
-                const nuevoSaldoCaja = saldoActualCaja + finalCapital;
+        // =====================================================================
+        // 2. ENRUTAMIENTO DE FONDOS: RUTA A (COBRADOR) vs RUTA B (GERENTE)
+        // =====================================================================
+        if (esCobrador) {
+            // RUTA A (OPCIÓN A): EFECTIVO SUMA A LA CAJA DEL COBRADOR; TRANSFERENCIA VA DIRECTO AL BANCO DE GERENCIA
+            const { data: perfilCob, error: errCob } = await db
+                .from('personal')
+                .select('saldo_caja, saldo_interes')
+                .eq('id', firma.cobradorId)
+                .single();
 
-                await supabaseClient
-                    .from('cajas_capital')
-                    .update({ saldo_actual: nuevoSaldoCaja })
-                    .eq('id', cajaId);
+            if (errCob) {
+                if (pagoInsertado?.id) await db.from('historial_pagos').delete().eq('id', pagoInsertado.id);
+                throw errCob;
+            }
 
-                const cli = creditoSeleccionadoCobro.clientes || {};
-                const nombreCliente = `${cli.nombres || ''} ${cli.apellidos || ''}`.toUpperCase().trim();
+            const esTransferenciaCob = metodoPago === 'transferencia';
+            const saldoCajaAnt = redondearMonedaPago(perfilCob.saldo_caja);
+            const saldoIntAnt = redondearMonedaPago(perfilCob.saldo_interes);
 
-                let creTextHistorial = "CRE # ?";
-                const lblRefH = document.getElementById('lbl-recaudacion-ref');
-                if (lblRefH && lblRefH.innerText) {
-                    const matchH = lblRefH.innerText.match(/CRE\s*#[^|]+/);
-                    if (matchH) {
-                        const textoCrudoH = matchH[0].trim();
-                        const matchLetraH = textoCrudoH.match(/\[.*?\]/);
-                        creTextHistorial = matchLetraH ? `CRE #${matchLetraH[0]}` : textoCrudoH;
-                    }
+            // Si es EFECTIVO suma a sus bóvedas; si es TRANSFERENCIA no infla su efectivo disponible
+            const saldoCajaNuevo = esTransferenciaCob ? saldoCajaAnt : redondearMonedaPago(saldoCajaAnt + finalCapital);
+            const saldoIntNuevo = esTransferenciaCob ? saldoIntAnt : redondearMonedaPago(saldoIntAnt + finalInteres);
+
+            if (!esTransferenciaCob) {
+                const { error: errUpdCob } = await db
+                    .from('personal')
+                    .update({
+                        saldo_caja: saldoCajaNuevo,
+                        saldo_interes: saldoIntNuevo
+                    })
+                    .eq('id', firma.cobradorId);
+
+                if (errUpdCob) {
+                    if (pagoInsertado?.id) await db.from('historial_pagos').delete().eq('id', pagoInsertado.id);
+                    throw errUpdCob;
                 }
+            }
 
-                await supabaseClient
-                    .from('historial_capital')
-                    .insert([{
-                        caja_id: cajaId,
-                        monto: finalCapital,
-                        concepto: `RECUPERACIÓN: Abono #${numeroNuevoPago} | ${creTextHistorial} | ${nombreCliente}`
-                    }]);
-            } else {
-                console.warn(`⚠️ No se encontró una caja tipo '${tipoCaja}' para retornar el capital.`);
+            const metodoUpper = esTransferenciaCob ? 'TRANSFERENCIA' : 'EFECTIVO';
+            const sufijoBanco = (esTransferenciaCob && detallesBanco) ? ` (${detallesBanco})` : '';
+            const notaDestino = esTransferenciaCob ? ' [DIRECTO A BANCO GERENCIA — NO SUMA CAJA]' : '';
+            const movimientosCaja = [];
+
+            if (finalInteres > 0) {
+                movimientosCaja.push({
+                    cobrador_id: firma.cobradorId,
+                    boveda: 'INTERES',
+                    naturaleza: 'INGRESO',
+                    tipo: esTransferenciaCob ? 'TRANSF_GERENCIA_INTERES' : 'COBRO_INTERES',
+                    metodo_pago: metodoUpper,
+                    monto: finalInteres,
+                    saldo_anterior: saldoIntAnt,
+                    saldo_nuevo: saldoIntNuevo,
+                    origen_gerencia: esTransferenciaCob ? 'BANCO GERENCIA (Transferencia Cliente)' : null,
+                    referencia_id: pagoInsertado?.id || creditoSeleccionadoCobro.id,
+                    concepto: `COBRO INTERÉS: Pago #${numeroNuevoPago} | ${creTextHistorial} | ${nombreCliente}${sufijoBanco}${notaDestino}`,
+                    realizado_por: firma.usuarioRegistro
+                });
+            }
+
+            if (finalCapital > 0) {
+                movimientosCaja.push({
+                    cobrador_id: firma.cobradorId,
+                    boveda: 'CAPITAL',
+                    naturaleza: 'INGRESO',
+                    tipo: esTransferenciaCob ? 'TRANSF_GERENCIA_CAPITAL' : 'COBRO_CAPITAL',
+                    metodo_pago: metodoUpper,
+                    monto: finalCapital,
+                    saldo_anterior: saldoCajaAnt,
+                    saldo_nuevo: saldoCajaNuevo,
+                    origen_gerencia: esTransferenciaCob ? 'BANCO GERENCIA (Transferencia Cliente)' : null,
+                    referencia_id: pagoInsertado?.id || creditoSeleccionadoCobro.id,
+                    concepto: `RECUPERACIÓN CAPITAL: Pago #${numeroNuevoPago} | ${creTextHistorial} | ${nombreCliente}${sufijoBanco}${notaDestino}`,
+                    realizado_por: firma.usuarioRegistro
+                });
+            }
+
+            if (movimientosCaja.length > 0) {
+                const { error: errMovCob } = await db
+                    .from('historial_caja_cobradores')
+                    .insert(movimientosCaja);
+
+                if (errMovCob) {
+                    if (!esTransferenciaCob) {
+                        await db.from('personal').update({ saldo_caja: saldoCajaAnt, saldo_interes: saldoIntAnt }).eq('id', firma.cobradorId);
+                    }
+                    if (pagoInsertado?.id) await db.from('historial_pagos').delete().eq('id', pagoInsertado.id);
+                    throw errMovCob;
+                }
+            }
+
+        } else {
+            // RUTA B: GERENTE — FLUJO ORIGINAL 100% INTACTO SOBRE cajas_capital
+            if (finalCapital > 0) {
+                const tipoCaja = metodoPago === 'transferencia' ? 'banco' : 'efectivo';
+
+                const { data: cajasTarget, error: errCajas } = await db
+                    .from('cajas_capital')
+                    .select('id, saldo_actual')
+                    .eq('tipo', tipoCaja)
+                    .order('id', { ascending: true })
+                    .limit(1);
+
+                if (!errCajas && cajasTarget && cajasTarget.length > 0) {
+                    const cajaId = cajasTarget[0].id;
+                    const saldoActualCaja = parseFloat(cajasTarget[0].saldo_actual || 0);
+                    const nuevoSaldoCaja = redondearMonedaPago(saldoActualCaja + finalCapital);
+
+                    await db
+                        .from('cajas_capital')
+                        .update({ saldo_actual: nuevoSaldoCaja })
+                        .eq('id', cajaId);
+
+                    await db
+                        .from('historial_capital')
+                        .insert([{
+                            caja_id: cajaId,
+                            monto: finalCapital,
+                            concepto: `RECUPERACIÓN: Abono #${numeroNuevoPago} | ${creTextHistorial} | ${nombreCliente}`
+                        }]);
+                } else {
+                    console.warn(`⚠️ No se encontró una caja tipo '${tipoCaja}' para retornar el capital.`);
+                }
             }
         }
 
         // =================================================================
-        // 🧮 CÁLCULO DE SALDO RESIDUAL Y VALIDACIÓN DE LIQUIDACIÓN
+        // 🧮 CÁLCULO DE SALDO RESIDUAL Y ACTUALIZACIÓN DE CRÉDITO
         // =================================================================
-        const nuevoSaldo = parseFloat((saldoRealTotal - montoInput).toFixed(2));
+        const nuevoSaldo = Math.max(0, redondearMonedaPago(saldoRealTotal - montoInput));
         const esCancelacionTotal = nuevoSaldo <= 0;
+
+        if (esCancelacionTotal) {
+            await db
+                .from('creditos')
+                .update({ estado: 'finalizado', acuerdo_pago: '', saldo_pendiente: 0 })
+                .eq('id', creditoSeleccionadoCobro.id);
+        } else {
+            await db
+                .from('creditos')
+                .update({ saldo_pendiente: nuevoSaldo })
+                .eq('id', creditoSeleccionadoCobro.id);
+        }
 
         // =================================================================
         // 🔥 EXTRACCIÓN DIRECTA DEL WHATSAPP
         // =================================================================
-        const cli = creditoSeleccionadoCobro.clientes || {};
         let numeroCliente = cli.whatsapp;
 
         if (!numeroCliente) {
-            const { data: infoClienteDB } = await supabaseClient
+            const { data: infoClienteDB } = await db
                 .from('clientes')
                 .select('whatsapp')
                 .eq('id', creditoSeleccionadoCobro.cliente_id)
@@ -1576,7 +1696,7 @@ async function procesarCobroOficial() {
             const u4 = (cli.cedula || '').trim().slice(-4);
             const refFinal = `${iN}${iA}-${u4}`.toUpperCase();
 
-            let creText = "CRE # ?";
+            let creText = 'CRE # ?';
             const lblRef = document.getElementById('lbl-recaudacion-ref');
             if (lblRef && lblRef.innerText) {
                 const match = lblRef.innerText.match(/CRE\s*#[^|]+/);
@@ -1587,14 +1707,7 @@ async function procesarCobroOficial() {
                 }
             }
 
-            const ahora = new Date();
-            const dias = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
-            const meses = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
-            let horas = ahora.getHours();
-            let minutos = String(ahora.getMinutes()).padStart(2, '0');
-            const ampm = horas >= 12 ? 'p.m.' : 'a.m.';
-            horas = horas % 12; horas = horas ? horas : 12;
-            const fechaHoraComprobante = `${dias[ahora.getDay()]} ${String(ahora.getDate()).padStart(2, '0')}/${meses[ahora.getMonth()]}/${String(ahora.getFullYear()).slice(-2)} | ${String(horas).padStart(2, '0')}:${minutos} ${ampm}`;
+            const fechaHoraComprobante = formatearFechaPagoAlpha(new Date(), ' | ', false);
 
             const cuotasTotales = parseInt(creditoSeleccionadoCobro.num_cuotas) || 1;
             const valorDeCuota = parseFloat(creditoSeleccionadoCobro.valor_cuota) || 1;
@@ -1602,13 +1715,13 @@ async function procesarCobroOficial() {
             if (cuotasPendientes < 0) cuotasPendientes = 0;
 
             let infoMetodo = `💳 Método: ${metodoPago.toUpperCase()}`;
-            if (metodoPago === 'transferencia' && detallesBanco !== "") {
+            if (metodoPago === 'transferencia' && detallesBanco !== '') {
                 infoMetodo += `\n🏦 Banco: ${detallesBanco}`;
             }
 
             const msjSalida = esCancelacionTotal
-                ? `=== SISTEMA ALPHA ===\n${fechaHoraComprobante}\n\n🆔 Ref: ${refFinal} | ${creText}\n👤 Cliente: ${nombre}\n\n🎉 ¡CONTRATO CANCELADO AL 100%! 🎉\n\nTe notificamos de manera oficial que tu crédito ha sido liquidado exitosamente en nuestra base de datos.\n\n✅ Pago de Cierre: #${numeroNuevoPago}\n💰 Monto Recibido: $${montoInput.toFixed(2)}\n📉 Saldo Pendiente: $0.00\n${infoMetodo}\n📊 Récord Crediticio: EXCELENTE / IMPECABLE\n\nQueremos agradecer enormemente tu compromiso y puntualidad. ¡Tienes las puertas totalmente abiertas para tu siguiente solicitud cuando la requieras! 🚀\n\n🚫 POR FAVOR, NO RESPONDER A ESTE MENSAJE.`
-                : `=== SISTEMA ALPHA ===\n${fechaHoraComprobante}\n\n🆔 Ref: ${refFinal} | ${creText}\n👤 Cliente: ${nombre}\n\nHola, aquí tienes el respaldo de tu abono.\n\n✅ Pago: #${numeroNuevoPago}\n💰 Monto: $${montoInput.toFixed(2)}\n📉 Saldo: $${nuevoSaldo.toFixed(2)}\n🔢 Cuotas: ${cuotasPendientes}/${cuotasTotales}\n${infoMetodo}\n\nConserva este msj. ¡Gracias!\n🚫 POR FAVOR, NO RESPONDER A ESTE MENSAJE.`;
+                ? `=== SISTEMA ALPHA ===\n${fechaHoraComprobante}\n\n🆔 Ref: ${refFinal} | ${creText}\n👤 Cliente: ${nombre}\n\n🎉 ¡CONTRATO CANCELADO AL 100%! 🎉\n\nTe notificamos de manera oficial que tu crédito ha sido liquidado exitosamente en nuestra base de datos.\n\n✅ Pago de Cierre: #${numeroNuevoPago}\n💰 Monto Recibido: $${montoInput.toFixed(2)}\n📉 Saldo Pendiente: $0.00\n${infoMetodo}\n${firma.icono} Atendido: ${firma.etiquetaFirma}\n📊 Récord Crediticio: EXCELENTE / IMPECABLE\n\nQueremos agradecer enormemente tu compromiso y puntualidad. ¡Tienes las puertas totalmente abiertas para tu siguiente solicitud cuando la requieras! 🚀\n\n🚫 POR FAVOR, NO RESPONDER A ESTE MENSAJE.`
+                : `=== SISTEMA ALPHA ===\n${fechaHoraComprobante}\n\n🆔 Ref: ${refFinal} | ${creText}\n👤 Cliente: ${nombre}\n\nHola, aquí tienes el respaldo de tu abono.\n\n✅ Pago: #${numeroNuevoPago}\n💰 Monto: $${montoInput.toFixed(2)}\n📉 Saldo: $${nuevoSaldo.toFixed(2)}\n🔢 Cuotas: ${cuotasPendientes}/${cuotasTotales}\n${infoMetodo}\n${firma.icono} Atendido: ${firma.etiquetaFirma}\n\nConserva este msj. ¡Gracias!\n🚫 POR FAVOR, NO RESPONDER A ESTE MENSAJE.`;
 
             let imgBase64 = null;
             let pieFoto = '';
@@ -1626,7 +1739,8 @@ async function procesarCobroOficial() {
                     cuotasTotales,
                     metodo: metodoPago,
                     detallesBanco: metodoPago === 'transferencia' ? detallesBanco : '',
-                    esCancelacionTotal
+                    esCancelacionTotal,
+                    firmaEmisor: firma.etiquetaFirma
                 });
 
                 const infoBancoWA = (metodoPago.toLowerCase() === 'transferencia' && detallesBanco)
@@ -1634,8 +1748,8 @@ async function procesarCobroOficial() {
                     : '';
 
                 pieFoto = esCancelacionTotal
-                    ? `🎉 ¡Felicidades ${cli.nombres}! Tu crédito ha sido cancelado al 100%.${infoBancoWA}`
-                    : `✅ Hola ${cli.nombres}, aquí tienes el comprobante de tu Pago #${numeroNuevoPago}.${infoBancoWA}`;
+                    ? `🎉 ¡Felicidades ${cli.nombres}! Tu crédito ha sido cancelado al 100%.${infoBancoWA}\n${firma.icono} Atendido por: ${firma.etiquetaFirma}`
+                    : `✅ Hola ${cli.nombres}, aquí tienes el comprobante de tu Pago #${numeroNuevoPago}.${infoBancoWA}\n${firma.icono} Atendido por: ${firma.etiquetaFirma}`;
             }
 
             await window.enviarComunicacionAlpha({
@@ -1646,15 +1760,10 @@ async function procesarCobroOficial() {
                 mensajeWA: pieFoto,
                 imagenBase64: imgBase64,
                 copiaGerenteSMS: true,
-                etiquetaCopiaGerente: esCancelacionTotal ? '[COPIA LIQUIDACIÓN]' : '[COPIA NUEVO ABONO]'
+                etiquetaCopiaGerente: esCancelacionTotal
+                    ? `[COPIA LIQUIDACIÓN - ${firma.etiquetaCopia}]`
+                    : `[COPIA NUEVO ABONO - ${firma.etiquetaCopia}]`
             });
-        }
-
-        if (esCancelacionTotal) {
-            await supabaseClient
-                .from('creditos')
-                .update({ estado: 'finalizado', acuerdo_pago: '' })
-                .eq('id', creditoSeleccionadoCobro.id);
         }
 
         // =================================================================
@@ -1663,21 +1772,20 @@ async function procesarCobroOficial() {
         const ticketDiv = document.createElement('div');
 
         ticketDiv.style.cssText = esCancelacionTotal
-            ? "position:fixed; top:15%; left:30%; width:40%; background:white; padding:30px; border-radius:15px; box-shadow:0 10px 25px rgba(0,0,0,0.3); z-index:9999; border:3px solid #8b5cf6; text-align:center;"
-            : "position:fixed; top:15%; left:30%; width:40%; background:white; padding:30px; border-radius:15px; box-shadow:0 10px 25px rgba(0,0,0,0.3); z-index:9999; border:2px solid #10b981; text-align:center;";
+            ? 'position:fixed; top:12%; left:50%; transform:translateX(-50%); width:90%; max-width:460px; background:white; padding:28px; border-radius:15px; box-shadow:0 10px 25px rgba(0,0,0,0.3); z-index:9999; border:3px solid #8b5cf6; text-align:center;'
+            : 'position:fixed; top:12%; left:50%; transform:translateX(-50%); width:90%; max-width:460px; background:white; padding:28px; border-radius:15px; box-shadow:0 10px 25px rgba(0,0,0,0.3); z-index:9999; border:2px solid #10b981; text-align:center;';
 
-        const f = new Date();
-        const fechaHoraExacta = `${f.toLocaleDateString()} ${f.getHours()}:${String(f.getMinutes()).padStart(2, '0')}`;
+        const fechaHoraExacta = formatearFechaPagoAlpha(new Date(), ' ', false);
 
-        let btnWhatsApp = "";
+        let btnWhatsApp = '';
         if (numeroCliente) {
             let numeroWA = numeroCliente.toString().trim();
             if (numeroWA.startsWith('0')) numeroWA = numeroWA.substring(1);
 
             const extraBanco = (metodoPago.toLowerCase() === 'transferencia' && detallesBanco) ? ` (${detallesBanco})` : '';
             const msjWP = esCancelacionTotal
-                ? `¡Felicidades ${cli.nombres}! Confirmamos tu pago final de $${montoInput.toFixed(2)}${extraBanco}. Tu crédito ha sido CANCELADO AL 100% con récord impecable. ¡Gracias por tu puntualidad! 🚀`
-                : `Hola ${cli.nombres}, confirmamos tu PAGO #${numeroNuevoPago} de $${montoInput.toFixed(2)}${extraBanco}. ¡Gracias por tu puntualidad!`;
+                ? `¡Felicidades ${cli.nombres}! Confirmamos tu pago final de $${montoInput.toFixed(2)}${extraBanco}. Tu crédito ha sido CANCELADO AL 100% con récord impecable. Atendido por: ${firma.etiquetaFirma}. ¡Gracias por tu puntualidad! 🚀`
+                : `Hola ${cli.nombres}, confirmamos tu PAGO #${numeroNuevoPago} de $${montoInput.toFixed(2)}${extraBanco}. Atendido por: ${firma.etiquetaFirma}. ¡Gracias por tu puntualidad!`;
 
             const url = `https://wa.me/593${numeroWA}?text=${encodeURIComponent(msjWP)}`;
             btnWhatsApp = `<a href="${url}" target="_blank" style="padding:10px 20px; background:#25d366; color:white; text-decoration:none; border-radius:6px; font-weight:bold;">Enviar WhatsApp 📲</a>`;
@@ -1691,7 +1799,7 @@ async function procesarCobroOficial() {
         ticketDiv.innerHTML = `
             ${cabeceraTicket}
             <p style="font-size:18px; font-weight:bold; color:#0f172a; margin:5px 0;">Pago #${numeroNuevoPago} ${esCancelacionTotal ? '(CIERRE)' : ''}</p>
-            <p style="font-size:14px; color:#475569; margin-bottom:15px;">📅 ${fechaHoraExacta}</p>
+            <p style="font-size:13px; color:#475569; margin-bottom:15px;">📅 ${fechaHoraExacta}</p>
             <div style="text-align:left; font-family:monospace; background:#f8fafc; padding:15px; border-radius:8px;">
                 <p><strong>Cliente:</strong> ${cli.nombres} ${cli.apellidos}</p>
                 <p><strong>Total Abono:</strong> $${montoInput.toFixed(2)}</p>
@@ -1700,12 +1808,13 @@ async function procesarCobroOficial() {
                 <p style="color:#0284c7;">🏦 Capital: $${finalCapital.toFixed(2)}</p>
                 <hr style="border: 1px dashed #cbd5e1;">
                 <p><strong>Método:</strong> ${metodoPago.toUpperCase()}</p>
+                <p><strong>${firma.icono} Atendido:</strong> ${firma.etiquetaFirma}</p>
                 ${esCancelacionTotal
                     ? `<p style="color:#166534; font-weight:900; text-align:center; margin-top:10px; font-size:14px;">🎉 SALDO PENDIENTE: $0.00 🎉</p>`
                     : `<p><strong>Saldo Restante:</strong> $${nuevoSaldo.toFixed(2)}</p>`
                 }
             </div>
-            <div style="margin-top:20px; display: flex; gap: 10px; justify-content: center;">
+            <div style="margin-top:20px; display: flex; gap: 10px; justify-content: center; flex-wrap: wrap;">
                 <button id="btn-cerrar-ticket" style="padding:10px 20px; background:#0f172a; color:white; border:none; border-radius:6px; cursor:pointer;">Cerrar Ticket</button>
                 ${btnWhatsApp}
             </div>
@@ -1720,41 +1829,42 @@ async function procesarCobroOficial() {
                 window.vinoDesdeRuta = false;
                 if (typeof cambiarModulo === 'function') cambiarModulo('inicio');
                 window.scrollTo({ top: 0, behavior: 'smooth' });
+            } else if (esCancelacionTotal) {
+                window.refrescarModuloPagos();
             } else {
                 cargarEstadoCuentaCredito(idCreditoActual);
             }
         };
 
-        document.getElementById('monto-cobro-input').value = "";
-        document.getElementById('input-detalles-banco').value = "";
+        document.getElementById('monto-cobro-input').value = '';
+        document.getElementById('input-detalles-banco').value = '';
 
-        // 🔥 Limpiar los nuevos selectores VIP
-        if (document.getElementById('select-banco')) document.getElementById('select-banco').value = "";
-        if (document.getElementById('input-referencia')) document.getElementById('input-referencia').value = "";
+        if (document.getElementById('select-banco')) document.getElementById('select-banco').value = '';
+        if (document.getElementById('input-referencia')) document.getElementById('input-referencia').value = '';
 
         if (typeof cambiarMetodoPago === 'function') cambiarMetodoPago('efectivo');
 
-        if (typeof cargarDatosCapital === 'function') cargarDatosCapital();
+        if (!esCobrador && typeof cargarDatosCapital === 'function') {
+            cargarDatosCapital();
+        }
 
         // =================================================================
-        // 🚀 NUEVO: REPROGRAMAR LA FECHA DE COBRO (CEREBRO DE PAGOS PARCIALES)
+        // 🚀 REPROGRAMAR LA FECHA DE COBRO (CEREBRO DE PAGOS PARCIALES)
         // =================================================================
         if (!esCancelacionTotal && creditoSeleccionadoCobro.fecha_vencimiento_actual) {
             try {
-                // 🔥 EL CANDADO DEL GERENTE (REGLA DE ALERTAS) 🔥
                 const fVenc = new Date(creditoSeleccionadoCobro.fecha_vencimiento_actual + 'T12:00:00');
                 const fHoy = new Date();
 
                 fVenc.setHours(0, 0, 0, 0);
                 fHoy.setHours(0, 0, 0, 0);
 
-                // Si la fecha de vencimiento es de AYER o más antigua, está atrapado en Alertas.
                 const estaEnAlertas = fVenc.getTime() < fHoy.getTime();
 
                 if (estaEnAlertas) {
-                    console.log("🔒 Candado Alpha Activo: El cliente está en mora. La fecha de vencimiento ha sido bloqueada.");
+                    console.log('🔒 Candado Alpha Activo: El cliente está en mora. La fecha de vencimiento ha sido bloqueada.');
                 } else {
-                    const { data: dbCredito } = await supabaseClient
+                    const { data: dbCredito } = await db
                         .from('creditos')
                         .select('estado, acuerdo_pago, valor_cuota, frecuencia_pago')
                         .eq('id', creditoSeleccionadoCobro.id)
@@ -1795,7 +1905,7 @@ async function procesarCobroOficial() {
 
                         const nuevaFechaVenc = fechaObj.toISOString().split('T')[0];
 
-                        await supabaseClient
+                        await db
                             .from('creditos')
                             .update({ fecha_vencimiento_actual: nuevaFechaVenc })
                             .eq('id', creditoSeleccionadoCobro.id);
@@ -1804,19 +1914,17 @@ async function procesarCobroOficial() {
                     }
                 }
             } catch (errorFecha) {
-                console.error("Error moviendo la fecha:", errorFecha);
+                console.error('Error moviendo la fecha:', errorFecha);
             }
         }
-        // =================================================================
 
     } catch (err) {
-        alert("Error crítico al registrar abono: " + err.message);
+        alert('Error crítico al registrar abono: ' + err.message);
+    } finally {
+        procesandoCobroAlpha = false;
     }
 }
 
-// =========================================================================
-// 🔄 UNIR BANCO Y REFERENCIA AUTOMÁTICAMENTE
-// =========================================================================
 // =========================================================================
 // 🔄 UNIR BANCO Y REFERENCIA AUTOMÁTICAMENTE (CON SIGNO # VIP)
 // =========================================================================
@@ -1824,31 +1932,29 @@ function unirDetallesTransferencia() {
     const banco = document.getElementById('select-banco').value;
     const ref = document.getElementById('input-referencia').value.trim();
     const inputOculto = document.getElementById('input-detalles-banco');
-    
+
     if (banco && ref) {
-        // 🔥 Aquí está la magia: le inyectamos el espacio y el # automáticamente
-        inputOculto.value = `${banco} #${ref}`; 
+        inputOculto.value = `${banco} #${ref}`;
     } else {
-        inputOculto.value = ""; 
+        inputOculto.value = '';
     }
 }
-
 
 // =========================================================================
 // 📄 GENERADOR DE ESTADO DE CUENTA CORPORATIVO (PDF) BLINDADO V2
 // =========================================================================
 async function generarEstadoCuentaPDF() {
     if (!creditoSeleccionadoCobro || !abonosClienteActual) {
-        alert("⚠️ Por favor, selecciona un cliente y un crédito primero.");
+        alert('⚠️ Por favor, selecciona un cliente y un crédito primero.');
         return;
     }
 
     try {
+        const db = getDbPagos();
         const cli = creditoSeleccionadoCobro.clientes;
         const nombreCompleto = `${cli.nombres} ${cli.apellidos}`.toUpperCase();
-        
-        // 1. EXTRAER EL CRE CIFRADO
-        let creText = "CRE # ?";
+
+        let creText = 'CRE # ?';
         const lblRef = document.getElementById('lbl-recaudacion-ref');
         if (lblRef && lblRef.innerText) {
             const match = lblRef.innerText.match(/CRE\s*#[^|]+/);
@@ -1863,167 +1969,130 @@ async function generarEstadoCuentaPDF() {
             }
         }
 
-        // 2. FORMATEAR LA FECHA ORIGINAL DEL CRÉDITO (CON MES EN LETRAS)
-        let fechaEmisionCredito = "Fecha no disponible";
+        let fechaEmisionCredito = 'Fecha no disponible';
         if (creditoSeleccionadoCobro.fecha_emision) {
-            const fObj = new Date(creditoSeleccionadoCobro.fecha_emision);
-            const mesesArr = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
-            const diaSemana = fObj.toLocaleDateString('es-EC', { weekday: 'long' });
-            const diaSemanaLimpio = diaSemana.charAt(0).toUpperCase() + diaSemana.slice(1);
-            const numDia = String(fObj.getDate()).padStart(2, '0');
-            const mesNombre = mesesArr[fObj.getMonth()];
-            const anio = fObj.getFullYear();
-            
-            fechaEmisionCredito = `${diaSemanaLimpio} ${numDia}/${mesNombre}/${anio}`;
+            fechaEmisionCredito = formatearFechaPagoAlpha(creditoSeleccionadoCobro.fecha_emision, ' ', false);
         }
 
-        // Inicializar jsPDF
         const { jsPDF } = window.jspdf;
         const doc = new jsPDF();
 
-        // --- ENCABEZADO CORPORATIVO ---
         doc.setFontSize(22);
-        doc.setTextColor(16, 185, 129); // Verde Alpha
-        doc.text("SISTEMA ALPHA V5", 14, 20);
-        
+        doc.setTextColor(16, 185, 129);
+        doc.text('SISTEMA ALPHA V5', 14, 20);
+
         doc.setFontSize(12);
         doc.setTextColor(0, 0, 0);
-        doc.text("ESTADO DE CUENTA OFICIAL", 14, 28);
-        
+        doc.text('ESTADO DE CUENTA OFICIAL', 14, 28);
+
         doc.setFontSize(10);
         doc.setTextColor(100, 100, 100);
-        const hoy = new Date().toLocaleDateString('es-EC', { year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+        const hoy = formatearFechaPagoAlpha(new Date(), ' ', false);
         doc.text(`Impreso: ${hoy}`, 14, 34);
 
-       // --- 🧠 CEREBRO DEL PDF INTELIGENTE: LEER LA PANTALLA ---
         const panelUI = document.body.innerText;
-        
-        // 1. Detectar Estados Especiales Visuales (Ojos del PDF)
-        const tieneBannerAcuerdo = panelUI.includes("ACUERDO DE REFINANCIAMIENTO ACTIVO");
-        const esRefinanciado = panelUI.includes("(Capital Refinanciado)");
-        const incluyeMora = panelUI.includes("de mora)");
-        
-        let textoAcuerdo = "Acuerdo de Refinanciamiento";
+
+        const tieneBannerAcuerdo = panelUI.includes('ACUERDO DE REFINANCIAMIENTO ACTIVO');
+        const esRefinanciado = panelUI.includes('(Capital Refinanciado)');
+        const incluyeMora = panelUI.includes('de mora)');
+
+        let textoAcuerdo = 'Acuerdo de Refinanciamiento';
         if (tieneBannerAcuerdo) {
             const match = panelUI.match(/ACUERDO DE REFINANCIAMIENTO ACTIVO[\s\S]*?"([^"]+)"/i);
             if (match) textoAcuerdo = match[1];
         }
 
-        // --- DATOS DEL CLIENTE Y CRÉDITO ---
         doc.setDrawColor(200, 200, 200);
-        doc.line(14, 38, 196, 38); // Línea separadora
-        
-        let startYDatos = 46; 
+        doc.line(14, 38, 196, 38);
 
-        // 🌟 BANNER AMARILLO VIP (Solo si está visible en pantalla) 🌟
+        let startYDatos = 46;
+
         if (tieneBannerAcuerdo) {
-             doc.setFillColor(254, 240, 138); 
-             doc.roundedRect(14, 42, 182, 12, 2, 2, 'F');
-             doc.setTextColor(161, 98, 7); 
-             doc.setFontSize(10);
-             doc.setFont(undefined, 'bold');
-             doc.text("ACUERDO DE REFINANCIAMIENTO ACTIVO", 20, 47);
-             doc.setFont(undefined, 'normal');
-             doc.text(`"${textoAcuerdo}"`, 20, 52);
-             startYDatos = 62; 
-             doc.setTextColor(0, 0, 0); 
+            doc.setFillColor(254, 240, 138);
+            doc.roundedRect(14, 42, 182, 12, 2, 2, 'F');
+            doc.setTextColor(161, 98, 7);
+            doc.setFontSize(10);
+            doc.setFont(undefined, 'bold');
+            doc.text('ACUERDO DE REFINANCIAMIENTO ACTIVO', 20, 47);
+            doc.setFont(undefined, 'normal');
+            doc.text(`"${textoAcuerdo}"`, 20, 52);
+            startYDatos = 62;
+            doc.setTextColor(0, 0, 0);
         }
 
         doc.setFontSize(11);
         doc.setTextColor(0, 0, 0);
-        
-        // Columna Izquierda 
+
         doc.text(`Cliente: ${nombreCompleto}`, 14, startYDatos);
         doc.text(`Cédula: ${cli.cedula}`, 14, startYDatos + 6);
-        doc.text(`Referencia: ${creText}`, 14, startYDatos + 12); 
-        doc.text(`Fecha de Crédito: ${fechaEmisionCredito}`, 14, startYDatos + 18); 
+        doc.text(`Referencia: ${creText}`, 14, startYDatos + 12);
+        doc.text(`Fecha de Crédito: ${fechaEmisionCredito}`, 14, startYDatos + 18);
 
-       // Columna Derecha (Valores base)
         let totalPagar = parseFloat(creditoSeleccionadoCobro.total_pagar).toFixed(2);
-        
-        // 🔥 🧠 CEREBRO VIP: Leer el "Total original" directo de la pantalla
         const matchTotal = panelUI.match(/Total del Crédito original:\s*\$([\d,.]+)/i);
         if (matchTotal) {
-            totalPagar = matchTotal[1]; // Atrapamos el 120.00 limpiecito que se ve en la interfaz
+            totalPagar = matchTotal[1];
         }
 
         const saldoActual = parseFloat(creditoSeleccionadoCobro.saldoNeto).toFixed(2);
         const cuotaFija = parseFloat(creditoSeleccionadoCobro.valor_cuota).toFixed(2);
-        
+
         const cuotasTotales = parseInt(creditoSeleccionadoCobro.num_cuotas) || 1;
         let cuotasPendientes = Math.ceil(parseFloat(saldoActual) / parseFloat(cuotaFija));
         if (cuotasPendientes < 0) cuotasPendientes = 0;
 
         doc.text(`Total del Crédito: $${totalPagar}`, 120, startYDatos);
-        
+
         if (tieneBannerAcuerdo) {
-            doc.setTextColor(217, 119, 6); 
+            doc.setTextColor(217, 119, 6);
             doc.setFont(undefined, 'bold');
             doc.text(`Valor de Cuota: $${cuotaFija} (CUENTA CONGELADA)`, 120, startYDatos + 6);
             doc.text(`N° de Cuotas: N/A (${cuotasPendientes} Pendientes Aprox.)`, 120, startYDatos + 12);
-            doc.setTextColor(0, 0, 0); 
+            doc.setTextColor(0, 0, 0);
             doc.setFont(undefined, 'normal');
         } else {
             doc.text(`Valor de Cuota: $${cuotaFija}`, 120, startYDatos + 6);
             doc.text(`N° de Cuotas: ${cuotasTotales} (${cuotasPendientes} Pendientes)`, 120, startYDatos + 12);
         }
 
-        // 🔥 🧠 RENDERIZADO INTELIGENTE DEL SALDO SEGÚN LA PANTALLA 🔥
-        let inicioTablaY = startYDatos + 32; 
+        let inicioTablaY = startYDatos + 32;
 
         if (esRefinanciado) {
-            // Caso 1: Botón Morado (Capital Refinanciado detectado en pantalla)
-            doc.setTextColor(147, 51, 234); // Color Morado elegante
+            doc.setTextColor(147, 51, 234);
             doc.setFont(undefined, 'bold');
-            doc.text(`Estado: CAPITAL REFINANCIADO`, 120, startYDatos + 18);
+            doc.text('Estado: CAPITAL REFINANCIADO', 120, startYDatos + 18);
             doc.setTextColor(0, 0, 0);
             doc.text(`Saldo Pendiente Actual: $${saldoActual}`, 120, startYDatos + 24);
             doc.setFont(undefined, 'normal');
             inicioTablaY = startYDatos + 36;
-            
-      } else if (incluyeMora) {
-            // Caso 2: Tiene Mora en pantalla
+        } else if (incluyeMora) {
             const moraPDF = parseFloat(creditoSeleccionadoCobro.monto_mora) || 0;
-            doc.setTextColor(220, 38, 38); 
+            doc.setTextColor(220, 38, 38);
             doc.setFont(undefined, 'bold');
             doc.text(`Mora Acumulada: $${moraPDF.toFixed(2)}`, 120, startYDatos + 18);
-            
+
             doc.setTextColor(0, 0, 0);
             const deudaTotalMora = (parseFloat(saldoActual) + moraPDF).toFixed(2);
             doc.text(`Deuda Total a Pagar: $${deudaTotalMora}`, 120, startYDatos + 24);
-            
-            // 🔥 VIP: Eliminamos el "Saldo de Capital" para evitar excusas del cliente
+
             doc.setFont(undefined, 'normal');
-            inicioTablaY = startYDatos + 36; // Subimos la tabla un poquito para compensar el espacio
-            
+            inicioTablaY = startYDatos + 36;
         } else {
-            // Caso 3: Crédito normal al día
             doc.setFont(undefined, 'bold');
             doc.text(`Saldo Pendiente (Al día): $${saldoActual}`, 120, startYDatos + 18);
             doc.setFont(undefined, 'normal');
             inicioTablaY = startYDatos + 28;
         }
-        // --- MATEMÁTICA PARA LA TABLA HISTÓRICA ---
+
         let abonosOrdenados = [...abonosClienteActual].sort((a, b) => new Date(a.fecha_pago) - new Date(b.fecha_pago));
-        
+
         let saldoEnTransito = parseFloat(creditoSeleccionadoCobro.total_pagar);
         const filasTabla = [];
 
         abonosOrdenados.forEach((abono) => {
-            const fPago = new Date(abono.fecha_pago);
-            const diaNombre = fPago.toLocaleDateString('es-EC', { weekday: 'short' }); 
-            
-            const mesesArr = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
-            const numDia = String(fPago.getDate()).padStart(2, '0');
-            const mesNombre = mesesArr[fPago.getMonth()];
-            const anio = fPago.getFullYear();
-            
-            const diaNum = `${numDia}/${mesNombre}/${anio}`; 
-            const horaExacta = fPago.toLocaleTimeString('es-EC', { hour: '2-digit', minute: '2-digit' }); 
-            
-            const fechaTabla = `${diaNombre}. ${diaNum} - ${horaExacta}`;
+            const fechaTabla = formatearFechaPagoAlpha(abono.fecha_pago, ' - ', false);
             const montoPagado = parseFloat(abono.abono_total);
-            
+
             saldoEnTransito = saldoEnTransito - montoPagado;
             if (saldoEnTransito < 0) saldoEnTransito = 0;
 
@@ -2035,60 +2104,53 @@ async function generarEstadoCuentaPDF() {
                 `$${saldoEnTransito.toFixed(2)}`
             ]);
         });
-// --- DIBUJAR LA TABLA PRINCIPAL ---
+
         doc.autoTable({
-            startY: inicioTablaY, // Variable Dinámica que respeta el espacio
+            startY: inicioTablaY,
             head: [['N° Pago', 'Fecha y Hora Exacta', 'Método', 'Abono', 'Saldo Restante']],
             body: filasTabla,
             theme: 'striped',
-            headStyles: { fillColor: [15, 23, 42] }, 
-            styles: { fontSize: 9, cellPadding: 3 }, 
+            headStyles: { fillColor: [15, 23, 42] },
+            styles: { fontSize: 9, cellPadding: 3 },
             columnStyles: {
                 0: { halign: 'center', cellWidth: 15 },
-                1: { cellWidth: 55 },
-                3: { halign: 'right', fontStyle: 'bold', textColor: [16, 185, 129] }, 
-                4: { halign: 'right', fontStyle: 'bold' } 
+                1: { cellWidth: 58 },
+                3: { halign: 'right', fontStyle: 'bold', textColor: [16, 185, 129] },
+                4: { halign: 'right', fontStyle: 'bold' }
             }
         });
 
         let finalY = doc.lastAutoTable.finalY || inicioTablaY;
 
-        // 📜 --- ANEXO SEGURO: HISTORIAL DE CASTIGOS (CONECTADO A SUPABASE) --- 📜
         try {
-            // Vamos directo a la base de datos a traer las moras de este crédito
-            const { data: historial, error } = await supabaseClient
+            const { data: historial, error } = await db
                 .from('historial_moras')
                 .select('*')
                 .eq('credito_id', creditoSeleccionadoCobro.id)
                 .order('fecha_registro', { ascending: false });
 
             if (!error && historial && historial.length > 0) {
-                finalY += 10; // Espacio estético después de la primera tabla
-                
-                // Título del anexo
+                finalY += 10;
+
                 doc.setFontSize(10);
-                doc.setTextColor(220, 38, 38); 
+                doc.setTextColor(220, 38, 38);
                 doc.setFont(undefined, 'bold');
-                doc.text("ANEXO: HISTORIAL DE SANCIONES Y REFINANCIAMIENTOS", 14, finalY);
-                
-                // Mapeo usando los nombres de columna correctos de su base de datos
+                doc.text('ANEXO: HISTORIAL DE SANCIONES Y REFINANCIAMIENTOS', 14, finalY);
+
                 const filasCastigos = historial.map(h => {
                     const f = new Date(h.fecha_registro);
                     const mesesArr = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
-                    const fechaStr = `${f.getDate()} ${mesesArr[f.getMonth()]} ${f.getFullYear()}`; 
-                    
-                    const tipo = h.tipo_accion || "Mora s/ Capital";
+                    const fechaStr = `${f.getDate()} ${mesesArr[f.getMonth()]} ${f.getFullYear()}`;
+                    const tipo = h.tipo_accion || 'Mora s/ Capital';
                     const monto = parseFloat(h.monto_castigo || 0).toFixed(2);
-                    
                     return [fechaStr, tipo, `$${monto}`];
                 });
 
-                // Dibujar la tabla de castigos en el PDF
                 doc.autoTable({
                     startY: finalY + 4,
                     head: [['FECHA', 'TIPO DE SANCIÓN', 'MONTO']],
                     body: filasCastigos,
-                    theme: 'plain', 
+                    theme: 'plain',
                     headStyles: { fillColor: [254, 242, 242], textColor: [220, 38, 38], fontStyle: 'bold' },
                     styles: { fontSize: 8, cellPadding: 3 },
                     columnStyles: {
@@ -2097,44 +2159,51 @@ async function generarEstadoCuentaPDF() {
                         2: { halign: 'right', fontStyle: 'bold', textColor: [220, 38, 38], cellWidth: 30 }
                     }
                 });
-                
-                finalY = doc.lastAutoTable.finalY; // Actualizamos el nivel para el pie de página
+
+                finalY = doc.lastAutoTable.finalY;
             }
         } catch (errSupabase) {
-            console.warn("No se pudo cargar el historial de moras para el PDF", errSupabase);
+            console.warn('No se pudo cargar el historial de moras para el PDF', errSupabase);
         }
 
-        // --- PIE DE PÁGINA LEGAL ---
         doc.setFontSize(9);
         doc.setTextColor(150, 150, 150);
         doc.setFont(undefined, 'normal');
-        doc.text("Este documento es un comprobante de auditoría emitido por Sistema Alpha V5.", 14, finalY + 15);
-        doc.text("Las fechas y horas exactas garantizan la validez e inmutabilidad de cada abono.", 14, finalY + 20);
+        doc.text('Este documento es un comprobante de auditoría emitido por Sistema Alpha V5.', 14, finalY + 15);
+        doc.text('Las fechas y horas exactas garantizan la validez e inmutabilidad de cada abono.', 14, finalY + 20);
 
-        // --- DESCARGAR EL PDF ---
         doc.save(`Estado_Cuenta_${cli.cedula}.pdf`);
-        
+
     } catch (error) {
-        alert("❌ Error al generar el PDF: " + error.message);
+        alert('❌ Error al generar el PDF: ' + error.message);
         console.error(error);
     }
 }
+
 // =========================================================================
-// 📲 ENVÍO DE ESTADO DE CUENTA (WHATSAPP EJECUTIVO / SMS / AMBOS - PC)
+// 📲 ENVÍO DE ESTADO DE CUENTA (WHATSAPP / SMS / AMBOS — BLINDADO POR ROL)
 // =========================================================================
 async function enviarResumenSMS() {
     if (!creditoSeleccionadoCobro) {
-        alert("⚠️ Selecciona un cliente primero.");
+        alert('⚠️ Selecciona un cliente primero.');
         return;
     }
 
-    // 🛡️ BLINDAJE DE DATOS
+    const db = getDbPagos();
+    const esCobrador = esCobradorPagosAlpha();
+    const firma = obtenerFirmaCobroPagosAlpha();
+
+    if (esCobrador && String(creditoSeleccionadoCobro.cobrador_id) !== String(firma.cobradorId)) {
+        alert('🔒 No tienes permiso para enviar estados de cuenta fuera de tu ruta.');
+        return;
+    }
+
     let cli = creditoSeleccionadoCobro.clientes || {};
     let numeroCliente = cli.whatsapp;
 
     try {
-        if (!numeroCliente || numeroCliente.trim() === "") {
-            const { data: infoDB } = await supabaseClient
+        if (!numeroCliente || numeroCliente.trim() === '') {
+            const { data: infoDB } = await db
                 .from('clientes')
                 .select('whatsapp')
                 .eq('id', creditoSeleccionadoCobro.cliente_id)
@@ -2142,14 +2211,13 @@ async function enviarResumenSMS() {
             if (infoDB && infoDB.whatsapp) numeroCliente = infoDB.whatsapp;
         }
 
-        if (!numeroCliente || numeroCliente.trim() === "") {
-            alert("❌ Error: Este cliente NO tiene un número registrado.");
+        if (!numeroCliente || numeroCliente.trim() === '') {
+            alert('❌ Error: Este cliente NO tiene un número registrado.');
             return;
         }
 
         const nombreCompleto = `${cli.nombres || ''} ${cli.apellidos || ''}`.trim().toUpperCase();
 
-        // 🪟 1. PRIMERO ELEGIMOS CANAL (Si elige "No enviar", salimos sin cobrar $1.00)
         const canalElegido = typeof window.elegirCanalComunicacionAlpha === 'function'
             ? await window.elegirCanalComunicacionAlpha({
                 titulo: 'Enviar Estado de Cuenta',
@@ -2160,28 +2228,52 @@ async function enviarResumenSMS() {
 
         if (canalElegido === 'ninguno') return;
 
-        const cobrar = confirm("💰 SERVICIO DE AUDITORÍA\n\n¿Deseas cobrar $1.00 por el envío de este estado de cuenta detallado?\n\n🟢 ACEPTAR = Cobrar $1.00\n🔴 CANCELAR = Envío GRATIS (Cortesía)");
+        const cobrar = confirm('💰 SERVICIO DE AUDITORÍA\n\n¿Deseas cobrar $1.00 por el envío de este estado de cuenta detallado?\n\n🟢 ACEPTAR = Cobrar $1.00\n🔴 CANCELAR = Envío GRATIS (Cortesía)');
 
         if (cobrar) {
             try {
-                const { data: cajaData } = await supabaseClient.from('cajas_capital').select('saldo_actual').eq('id', 1).single();
-                await supabaseClient.from('cajas_capital').update({ saldo_actual: parseFloat(cajaData.saldo_actual) + 1.00 }).eq('id', 1);
-                await supabaseClient.from('historial_capital').insert([{
-                    caja_id: 1,
-                    monto: 1.00,
-                    concepto: `🟢 INGRESO: Servicio Estado de Cuenta - ${cli.nombres || ''} ${cli.apellidos || ''}`.trim()
-                }]);
-                if (typeof cargarDatosCapital === 'function') cargarDatosCapital();
-            } catch (e) { console.error("Error al cobrar:", e); }
+                if (esCobrador) {
+                    const { data: cobData } = await db
+                        .from('personal')
+                        .select('saldo_interes')
+                        .eq('id', firma.cobradorId)
+                        .single();
+                    const saldoIntAnt = redondearMonedaPago(cobData?.saldo_interes);
+                    const saldoIntNuevo = redondearMonedaPago(saldoIntAnt + 1.00);
+
+                    await db.from('personal').update({ saldo_interes: saldoIntNuevo }).eq('id', firma.cobradorId);
+                    await db.from('historial_caja_cobradores').insert([{
+                        cobrador_id: firma.cobradorId,
+                        boveda: 'INTERES',
+                        naturaleza: 'INGRESO',
+                        tipo: 'COBRO_ESTADO_CUENTA',
+                        metodo_pago: 'EFECTIVO',
+                        monto: 1.00,
+                        saldo_anterior: saldoIntAnt,
+                        saldo_nuevo: saldoIntNuevo,
+                        referencia_id: creditoSeleccionadoCobro.id,
+                        concepto: `Servicio Estado de Cuenta - ${nombreCompleto}`,
+                        realizado_por: firma.usuarioRegistro
+                    }]);
+                } else {
+                    const { data: cajaData } = await db.from('cajas_capital').select('saldo_actual').eq('id', 1).single();
+                    await db.from('cajas_capital').update({ saldo_actual: redondearMonedaPago(parseFloat(cajaData.saldo_actual) + 1.00) }).eq('id', 1);
+                    await db.from('historial_capital').insert([{
+                        caja_id: 1,
+                        monto: 1.00,
+                        concepto: `🟢 INGRESO: Servicio Estado de Cuenta - ${cli.nombres || ''} ${cli.apellidos || ''}`.trim()
+                    }]);
+                    if (typeof cargarDatosCapital === 'function') cargarDatosCapital();
+                }
+            } catch (e) { console.error('Error al cobrar:', e); }
         }
 
-        // 2. Extraer Referencia y CRE cifrado limpio
         const iN = (cli.nombres || '').trim().charAt(0);
         const iA = (cli.apellidos || '').trim().charAt(0);
         const u4 = (cli.cedula || '').trim().slice(-4);
         const refFinal = `${iN}${iA}-${u4}`.toUpperCase();
 
-        let creText = "CRE # ?";
+        let creText = 'CRE # ?';
         const lblRef = document.getElementById('lbl-recaudacion-ref');
         if (lblRef && lblRef.innerText) {
             const match = lblRef.innerText.match(/CRE\s*#[^|]+/);
@@ -2191,24 +2283,11 @@ async function enviarResumenSMS() {
             }
         }
 
-        // 3. Formatear Fecha "Impreso"
-        const ahora = new Date();
-        const fechaImpreso = ahora.toLocaleDateString('es-EC', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' }).replace(',', '');
-        const horaImpreso = ahora.toLocaleTimeString('es-EC', { hour: '2-digit', minute: '2-digit' });
+        const fechaImpresoFull = formatearFechaPagoAlpha(new Date(), ' | ', false);
+        const fechaEmisionCredito = creditoSeleccionadoCobro.fecha_emision
+            ? formatearFechaPagoAlpha(creditoSeleccionadoCobro.fecha_emision, ' ', false)
+            : 'N/A';
 
-        // 4. Formatear Fecha Original Crédito
-        let fechaEmisionCredito = "N/A";
-        if (creditoSeleccionadoCobro.fecha_emision) {
-            const fObj = new Date(creditoSeleccionadoCobro.fecha_emision);
-            const diaSemana = fObj.toLocaleDateString('es-EC', { weekday: 'long' });
-            const diaSemanaCap = diaSemana.charAt(0).toUpperCase() + diaSemana.slice(1);
-            const mesNombre = fObj.toLocaleDateString('es-EC', { month: 'long' });
-            const diaNum = fObj.toLocaleDateString('es-EC', { day: '2-digit' });
-            const anioNum = fObj.toLocaleDateString('es-EC', { year: 'numeric' });
-            fechaEmisionCredito = `${diaSemanaCap} ${diaNum}/${mesNombre}/${anioNum}`;
-        }
-
-        // 5. Montos y Cuotas (Con lectura visual inteligente)
         const panelUI = document.body.innerText;
 
         let totalPagar = parseFloat(creditoSeleccionadoCobro.total_pagar) || 0;
@@ -2224,9 +2303,8 @@ async function enviarResumenSMS() {
         let cuotasPendientes = Math.ceil(saldo / cuotaFija);
         if (cuotasPendientes < 0) cuotasPendientes = 0;
 
-        // 6. Historial (Últimos 5 pagos + Matemática Inversa — SMS compacto + WhatsApp ejecutivo)
-        let historialSMS = "";
-        let historialWA = "";
+        let historialSMS = '';
+        let historialWA = '';
 
         if (abonosClienteActual && abonosClienteActual.length > 0) {
             const abonosOrdenados = [...abonosClienteActual].sort((a, b) => new Date(a.fecha_pago) - new Date(b.fecha_pago));
@@ -2263,15 +2341,12 @@ async function enviarResumenSMS() {
             historialWA += `\n🧾 *MOVIMIENTOS*\n_Sin abonos registrados._\n`;
         }
 
-        // 7. 📲 Formato Compacto para SMS
-        const etiquetaSMS = cobrar ? "[ESTADO DE CTA] val $1.00\n" : "";
-        const msjSMS = `=== SISTEMA ALPHA ===\n${etiquetaSMS}Impreso: ${fechaImpreso} a las ${horaImpreso}\n\n🆔 Ref: ${refFinal} | ${creText}\n👤 Cliente: ${nombreCompleto}\n💳 Cédula: ${cli.cedula || 'N/A'}\n📅 Fecha Crédito: ${fechaEmisionCredito}\n\n📊 Total Crédito: $${totalPagar.toFixed(2)}\n💵 Valor Cuota: $${cuotaFija.toFixed(2)}\n📉 Saldo Pendiente: $${saldo.toFixed(2)}\n🔢 N° Cuotas: ${cuotasTotales} (${cuotasPendientes} Pendientes)\n${historialSMS}\n¡Gracias por tu confianza!\n🚫 NO RESPONDER AL MENSAJE.`;
+        const etiquetaSMS = cobrar ? '[ESTADO DE CTA] val $1.00\n' : '';
+        const msjSMS = `=== SISTEMA ALPHA ===\n${etiquetaSMS}Impreso: ${fechaImpresoFull}\n\n🆔 Ref: ${refFinal} | ${creText}\n👤 Cliente: ${nombreCompleto}\n💳 Cédula: ${cli.cedula || 'N/A'}\n📅 Fecha Crédito: ${fechaEmisionCredito}\n\n📊 Total Crédito: $${totalPagar.toFixed(2)}\n💵 Valor Cuota: $${cuotaFija.toFixed(2)}\n📉 Saldo Pendiente: $${saldo.toFixed(2)}\n🔢 N° Cuotas: ${cuotasTotales} (${cuotasPendientes} Pendientes)\n${historialSMS}${firma.icono} Emitido: ${firma.etiquetaFirma}\n\n¡Gracias por tu confianza!\n🚫 NO RESPONDER AL MENSAJE.`;
 
-        // 8. 💬 Formato Ejecutivo para WhatsApp
         const notaCostoWA = cobrar ? `\n💰 _Servicio de auditoría: $1.00_` : ``;
-        const msjWA = `🏛️ *SISTEMA ALPHA — ESTADO DE CUENTA*${notaCostoWA}\n📅 _Emitido: ${fechaImpreso} a las ${horaImpreso}_\n━━━━━━━━━━━━━━━━━━━━\n🆔 *Ref:* \`${refFinal} | ${creText}\`\n👤 *Cliente:* ${nombreCompleto}\n💳 *Cédula:* ${cli.cedula || 'N/A'}\n🗓️ *Fecha Crédito:* ${fechaEmisionCredito}\n\n📊 *RESUMEN FINANCIERO*\n• *Total Crédito:* $${totalPagar.toFixed(2)}\n• *Valor Cuota:* $${cuotaFija.toFixed(2)}\n• *Saldo Pendiente:* *$${saldo.toFixed(2)}*\n• *N° de Cuotas:* ${cuotasTotales} _(${cuotasPendientes} Pendientes)_\n${historialWA}━━━━━━━━━━━━━━━━━━━━\n🙏 ¡Gracias por su puntualidad y confianza!\n\n🚫 _Mensaje automático — Por favor no responder._`;
+        const msjWA = `🏛️ *SISTEMA ALPHA — ESTADO DE CUENTA*${notaCostoWA}\n📅 _Emitido: ${fechaImpresoFull}_\n━━━━━━━━━━━━━━━━━━━━\n🆔 *Ref:* \`${refFinal} | ${creText}\`\n👤 *Cliente:* ${nombreCompleto}\n💳 *Cédula:* ${cli.cedula || 'N/A'}\n🗓️ *Fecha Crédito:* ${fechaEmisionCredito}\n\n📊 *RESUMEN FINANCIERO*\n• *Total Crédito:* $${totalPagar.toFixed(2)}\n• *Valor Cuota:* $${cuotaFija.toFixed(2)}\n• *Saldo Pendiente:* *$${saldo.toFixed(2)}*\n• *N° de Cuotas:* ${cuotasTotales} _(${cuotasPendientes} Pendientes)_\n${historialWA}${firma.icono} *Emitido por:* ${firma.etiquetaFirma}\n━━━━━━━━━━━━━━━━━━━━\n🙏 ¡Gracias por su puntualidad y confianza!\n\n🚫 _Mensaje automático — Por favor no responder._`;
 
-        // 9. 🚀 Despacho unificado por la Central Alpha
         await window.enviarComunicacionAlpha({
             canal: canalElegido,
             telefono: numeroCliente,
@@ -2279,21 +2354,21 @@ async function enviarResumenSMS() {
             mensajeSMS: msjSMS,
             mensajeWA: msjWA,
             copiaGerenteSMS: true,
-            etiquetaCopiaGerente: cobrar ? '[COPIA RESUMEN - COBRADO $1.00]' : '[COPIA RESUMEN - GRATIS]'
+            etiquetaCopiaGerente: cobrar
+                ? `[COPIA RESUMEN COBRADO $1.00 - ${firma.etiquetaCopia}]`
+                : `[COPIA RESUMEN GRATIS - ${firma.etiquetaCopia}]`
         });
 
     } catch (e) {
-        console.error("Error en Resumen:", e);
-        alert("❌ Error al procesar el estado de cuenta: " + e.message);
+        console.error('Error en Resumen:', e);
+        alert('❌ Error al procesar el estado de cuenta: ' + e.message);
     }
 }
-
 
 // =========================================================================
 // 🔄 BOTÓN REFRESCAR MÓDULO DE RECAUDACIÓN (LIMPIA Y ACTUALIZA CARTERA)
 // =========================================================================
 window.refrescarModuloPagos = async function() {
-    // 1. Limpiamos la memoria del cliente actual
     creditoSeleccionadoCobro = null;
     abonosClienteActual = [];
     listaCreditosActivosCliente = [];
@@ -2301,7 +2376,6 @@ window.refrescarModuloPagos = async function() {
     interesYaPagado = 0;
     interesTotalPactado = 0;
 
-    // 2. Ocultamos los paneles activos y mostramos la pantalla limpia de inicio
     const panelActivo = document.getElementById('panel-recaudacion-activo');
     const panelMulti = document.getElementById('contenedor-multicredito');
     const msgEspera = document.getElementById('recaudacion-espera-msg');
@@ -2310,14 +2384,12 @@ window.refrescarModuloPagos = async function() {
     if (panelMulti) panelMulti.style.display = 'none';
     if (msgEspera) msgEspera.style.display = 'block';
 
-    // 3. Limpiamos campos de cobro y transferencia
     if (document.getElementById('monto-cobro-input')) document.getElementById('monto-cobro-input').value = '';
     if (document.getElementById('select-banco')) document.getElementById('select-banco').value = '';
     if (document.getElementById('input-referencia')) document.getElementById('input-referencia').value = '';
     if (document.getElementById('input-detalles-banco')) document.getElementById('input-detalles-banco').value = '';
     if (typeof cambiarMetodoPago === 'function') cambiarMetodoPago('efectivo');
 
-    // 4. Regresamos el filtro a "TODOS LOS SECTORES" y recargamos la lista actualizada desde Supabase
     const filtroSector = document.getElementById('filtro-sector-recaudacion');
     if (filtroSector) filtroSector.value = '';
 
@@ -2327,26 +2399,52 @@ window.refrescarModuloPagos = async function() {
 };
 
 // =========================================================================
+// 🔄 SINCRONIZADOR AUTOMÁTICO AL ABRIR EL MÓDULO DE PAGOS SEGÚN ROL
+// =========================================================================
+function enlazarAperturaModuloPagosAlpha() {
+    if (typeof window.cambiarModulo !== 'function' || window.cambiarModulo.__pagosAisladoAlpha) return;
+    const prevCambiarModulo = window.cambiarModulo;
+
+    window.cambiarModulo = function(modulo) {
+        const res = prevCambiarModulo.apply(this, arguments);
+        if (modulo === 'pagos' && window.sesionAlpha && (window.sesionAlpha.rol === 'gerente' || window.sesionAlpha.rol === 'cobrador')) {
+            if (window.vinoDesdeRuta) {
+                cargarDropdownClientes();
+            } else {
+                window.refrescarModuloPagos();
+            }
+        }
+        return res;
+    };
+    window.cambiarModulo.__pagosAisladoAlpha = true;
+}
+
+window.addEventListener('DOMContentLoaded', () => {
+    setTimeout(() => {
+        enlazarAperturaModuloPagosAlpha();
+        const dropSector = document.getElementById('filtro-sector-recaudacion');
+        if (dropSector && window.sesionAlpha) cargarDropdownClientes();
+    }, 600);
+});
+
+// =========================================================================
 // 🎨 GENERADOR DE COMPROBANTE EN IMAGEN (TARJETA PREMIUM SISTEMA ALPHA)
 // =========================================================================
 function generarImagenComprobanteAlpha(datos) {
     const canvas = document.createElement('canvas');
     canvas.width = 700;
-    canvas.height = 460;
+    canvas.height = 485;
     const ctx = canvas.getContext('2d');
 
     const colorPrincipal = datos.esCancelacionTotal ? '#7c3aed' : '#10b981';
     const colorFondoSuave = datos.esCancelacionTotal ? '#f5f3ff' : '#ecfdf5';
 
-    // Fondo blanco con borde redondeado
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-    // Barra superior de color
     ctx.fillStyle = '#0f172a';
     ctx.fillRect(0, 0, canvas.width, 82);
 
-    // Título SISTEMA ALPHA
     ctx.fillStyle = '#ffffff';
     ctx.font = 'bold 26px Arial';
     ctx.fillText('SISTEMA ALPHA', 30, 42);
@@ -2355,8 +2453,7 @@ function generarImagenComprobanteAlpha(datos) {
     ctx.font = '15px Arial';
     ctx.fillText(datos.esCancelacionTotal ? 'COMPROBANTE DE LIQUIDACIÓN TOTAL' : 'COMPROBANTE OFICIAL DE ABONO', 30, 66);
 
-    // Etiqueta de método a la derecha
-  ctx.fillStyle = colorPrincipal;
+    ctx.fillStyle = colorPrincipal;
     ctx.fillRect(500, 14, 175, 32);
     ctx.fillStyle = '#ffffff';
     ctx.font = 'bold 14px Arial';
@@ -2370,7 +2467,6 @@ function generarImagenComprobanteAlpha(datos) {
     }
     ctx.textAlign = 'left';
 
-    // Fila de badges: Pago # | REF | CRE
     ctx.fillStyle = '#e2e8f0';
     ctx.fillRect(30, 102, 110, 30);
     ctx.fillStyle = '#0f172a';
@@ -2384,17 +2480,14 @@ function generarImagenComprobanteAlpha(datos) {
     ctx.fillStyle = '#65a30d';
     ctx.fillText(`|  ${datos.creText}`, 285, 123);
 
-    // Fecha y hora
     ctx.fillStyle = '#475569';
     ctx.font = '14px Arial';
     ctx.fillText(`📅 ${datos.fechaHora}`, 30, 155);
 
-    // Cliente
     ctx.fillStyle = '#0f172a';
     ctx.font = 'bold 19px Arial';
     ctx.fillText(`👤 ${datos.cliente}`, 30, 190);
 
-    // Caja destacada del monto abonado
     ctx.fillStyle = colorFondoSuave;
     ctx.fillRect(30, 212, 640, 90);
     ctx.strokeStyle = colorPrincipal;
@@ -2409,7 +2502,6 @@ function generarImagenComprobanteAlpha(datos) {
     ctx.font = 'bold 42px Arial';
     ctx.fillText(`+$${datos.monto.toFixed(2)}`, 50, 286);
 
-    // Saldo restante a la derecha dentro de la caja
     ctx.textAlign = 'right';
     ctx.fillStyle = '#475569';
     ctx.font = 'bold 14px Arial';
@@ -2420,7 +2512,6 @@ function generarImagenComprobanteAlpha(datos) {
     ctx.fillText(datos.esCancelacionTotal ? '$0.00 (PAGADO)' : `$${datos.saldo.toFixed(2)}`, 650, 282);
     ctx.textAlign = 'left';
 
-    // Detalles inferiores (Cuotas y Banco si aplica)
     ctx.fillStyle = '#334155';
     ctx.font = 'bold 16px Arial';
     const textoCuotas = datos.esCancelacionTotal
@@ -2430,24 +2521,29 @@ function generarImagenComprobanteAlpha(datos) {
 
     if (datos.detallesBanco) {
         ctx.fillStyle = '#0369a1';
-        ctx.font = 'bold 16px Arial';
-        ctx.fillText(`🏦 Banco / Comprobante: ${datos.detallesBanco}`, 30, 368);
+        ctx.font = 'bold 15px Arial';
+        ctx.fillText(`🏦 Banco / Comprobante: ${datos.detallesBanco}`, 30, 366);
     }
 
-    // Línea divisoria y pie de página
+    if (datos.firmaEmisor) {
+        ctx.fillStyle = '#475569';
+        ctx.font = 'bold 13px Arial';
+        ctx.fillText(`Atendido por: ${datos.firmaEmisor}`, 30, datos.detallesBanco ? 392 : 368);
+    }
+
     ctx.strokeStyle = '#e2e8f0';
     ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.moveTo(30, 395);
-    ctx.lineTo(670, 395);
+    ctx.moveTo(30, 412);
+    ctx.lineTo(670, 412);
     ctx.stroke();
 
     ctx.fillStyle = '#64748b';
     ctx.font = '13px Arial';
-    ctx.fillText('Conserva este comprobante digital. ¡Gracias por tu puntualidad!', 30, 422);
+    ctx.fillText('Conserva este comprobante digital. ¡Gracias por tu puntualidad!', 30, 440);
     ctx.fillStyle = '#94a3b8';
     ctx.font = '12px Arial';
-    ctx.fillText('🚫 Por favor, no responder a este mensaje automático.', 30, 442);
+    ctx.fillText('🚫 Por favor, no responder a este mensaje automático.', 30, 462);
 
     return canvas.toDataURL('image/jpeg', 0.88);
 }
@@ -2457,7 +2553,7 @@ function generarImagenComprobanteAlpha(datos) {
 // =========================================================================
 async function encolarWhatsAppBot(telefono, mensaje, imagenBase64 = null) {
     if (!telefono) return;
-    const { error } = await supabaseClient
+    const { error } = await getDbPagos()
         .from('cola_whatsapp')
         .insert([{
             telefono: telefono.toString().trim(),

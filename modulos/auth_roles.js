@@ -561,7 +561,7 @@ async function cargarDashboardAisladoPorRol(sesion) {
 
             const metaHoy = misCreditos.reduce((s, c) => s + (parseFloat(c.valor_cuota) || 0), 0);
             const saldoCartera = misCreditos.reduce((s, c) => s + (parseFloat(c.saldo_pendiente) || 0), 0);
-            const recaudadoHoy = misPagosHoy.reduce((s, p) => s + (parseFloat(p.monto_pagado ?? p.monto ?? p.valor ?? 0) || 0), 0);
+          const recaudadoHoy = misPagosHoy.reduce((s, p) => s + (parseFloat(p.abono_total ?? p.monto_pagado ?? p.monto ?? p.valor ?? 0) || 0), 0);
 
             const filasRuta = misCreditos.length === 0
                 ? `<div style="text-align: center; padding: 30px; color: #64748b; background: #f8fafc; border-radius: 8px; border: 1px dashed #cbd5e1;">
@@ -739,7 +739,7 @@ async function cargarDashboardAisladoPorRol(sesion) {
         }
 
         const metaEquipoHoy = creditosEq.reduce((s, c) => s + (parseFloat(c.valor_cuota) || 0), 0);
-        const recaudadoEquipoHoy = pagosEqHoy.reduce((s, p) => s + (parseFloat(p.monto_pagado ?? p.monto ?? p.valor ?? 0) || 0), 0);
+       const recaudadoEquipoHoy = pagosEqHoy.reduce((s, p) => s + (parseFloat(p.abono_total ?? p.monto_pagado ?? p.monto ?? p.valor ?? 0) || 0), 0);
 
         const tarjetasCobs = listaCobs.length === 0
             ? `<div style="text-align: center; padding: 30px; color: #64748b; background: #f8fafc; border-radius: 8px; border: 1px dashed #cbd5e1;">
@@ -750,7 +750,7 @@ async function cargarDashboardAisladoPorRol(sesion) {
                 const credsCob = creditosEq.filter(cr => cr.cobrador_id == cob.id);
                 const recCob = pagosEqHoy
                     .filter(p => p.cobrador_id == cob.id)
-                    .reduce((s, p) => s + (parseFloat(p.monto_pagado ?? p.monto ?? p.valor ?? 0) || 0), 0);
+                   .reduce((s, p) => s + (parseFloat(p.abono_total ?? p.monto_pagado ?? p.monto ?? p.valor ?? 0) || 0), 0);
                 const metaCob = credsCob.reduce((s, c) => s + (parseFloat(c.valor_cuota) || 0), 0);
 
                 return `
