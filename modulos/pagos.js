@@ -799,7 +799,7 @@ async function editarAbono(idAbono) {
             }
         }
 
-        // Recalcular saldo_pendiente y fecha de vencimiento (Delta Alpha)
+        // Recalcular saldo_pendiente, estado y fecha de vencimiento (Delta Alpha)
         try {
             const { data: todosPagosActuales } = await db
                 .from('historial_pagos')
@@ -811,9 +811,26 @@ async function editarAbono(idAbono) {
                 pagadoTotalActualizado = todosPagosActuales.reduce((acc, p) => acc + parseFloat(p.abono_total || 0), 0);
             }
 
-            const saldoConMoraCalc = parseFloat(creditoAct.total_pagar) + parseFloat(creditoAct.monto_mora || 0);
+            const saldoConMoraCalc = parseFloat(creditoAct.total_pagar || 0) + parseFloat(creditoAct.monto_mora || 0);
             const nuevoSaldoBD = Math.max(0, redondearMonedaPago(saldoConMoraCalc - pagadoTotalActualizado));
-            await db.from('creditos').update({ saldo_pendiente: nuevoSaldoBD }).eq('id', creditoAct.id);
+
+            let nuevoEstadoCred = creditoAct.estado;
+            if (nuevoSaldoBD <= 0 && creditoAct.estado !== 'finalizado') {
+                nuevoEstadoCred = 'finalizado';
+            } else if (nuevoSaldoBD > 0 && creditoAct.estado === 'finalizado') {
+                nuevoEstadoCred = 'activo';
+            }
+
+            await db.from('creditos').update({
+                saldo_pendiente: nuevoSaldoBD,
+                estado: nuevoEstadoCred
+            }).eq('id', creditoAct.id);
+
+            if (creditoSeleccionadoCobro) {
+                creditoSeleccionadoCobro.saldoNeto = nuevoSaldoBD;
+                creditoSeleccionadoCobro.saldo_pendiente = nuevoSaldoBD;
+                creditoSeleccionadoCobro.estado = nuevoEstadoCred;
+            }
 
             const totalPagadoAntes = pagadoTotalActualizado - nuevoMonto + montoAnterior;
 
@@ -900,12 +917,13 @@ async function editarAbono(idAbono) {
                 pagadoTotalActualizado = todosLosPagos.reduce((sum, p) => sum + parseFloat(p.abono_total || 0), 0);
             }
 
-            const saldoConMora = parseFloat(creditoAct.total_pagar) + parseFloat(creditoAct.monto_mora || 0);
-            const nuevoSaldoFinal = Math.max(0, saldoConMora - pagadoTotalActualizado);
+            const saldoConMora = parseFloat(creditoAct.total_pagar || 0) + parseFloat(creditoAct.monto_mora || 0);
+            const nuevoSaldoFinal = Math.max(0, redondearMonedaPago(saldoConMora - pagadoTotalActualizado));
 
             const cuotasTotales = parseInt(creditoAct.num_cuotas) || 1;
             const valorDeCuota = parseFloat(creditoAct.valor_cuota) || 1;
             let cuotasPendientes = Math.ceil(nuevoSaldoFinal / valorDeCuota);
+            if (cuotasPendientes > cuotasTotales) cuotasPendientes = cuotasTotales;
             if (cuotasPendientes < 0) cuotasPendientes = 0;
 
             const metodoMayus = abonoActual.forma_pago ? abonoActual.forma_pago.toUpperCase() : 'EFECTIVO';
@@ -1061,6 +1079,9 @@ async function eliminarAbono(idAbono) {
             }
         }
 
+        // Guardamos aquí el saldo real con mora para usarlo tanto en BD como en SMS y WhatsApp
+        let nuevoSaldoRealCalculado = null;
+
         if (creditoAct) {
             try {
                 const oldMonto = parseFloat(abonoABorrar.abono_total || 0);
@@ -1075,9 +1096,16 @@ async function eliminarAbono(idAbono) {
                     pagadoTotalActualizado = todosPagosActuales.reduce((acc, p) => acc + parseFloat(p.abono_total || 0), 0);
                 }
 
-                const saldoConMoraCalc = parseFloat(creditoAct.total_pagar) + parseFloat(creditoAct.monto_mora || 0);
+                const saldoConMoraCalc = parseFloat(creditoAct.total_pagar || 0) + parseFloat(creditoAct.monto_mora || 0);
                 const nuevoSaldoBD = Math.max(0, redondearMonedaPago(saldoConMoraCalc - pagadoTotalActualizado));
+                nuevoSaldoRealCalculado = nuevoSaldoBD;
+
                 await db.from('creditos').update({ saldo_pendiente: nuevoSaldoBD }).eq('id', creditoAct.id);
+
+                if (creditoSeleccionadoCobro) {
+                    creditoSeleccionadoCobro.saldoNeto = nuevoSaldoBD;
+                    creditoSeleccionadoCobro.saldo_pendiente = nuevoSaldoBD;
+                }
 
                 const totalPagadoAntes = pagadoTotalActualizado + oldMonto;
 
@@ -1146,7 +1174,13 @@ async function eliminarAbono(idAbono) {
             const fechaHoraTxt = formatearFechaPagoAlpha(new Date(), ' | ', false);
 
             const montoReversado = parseFloat(abonoABorrar.abono_total || 0);
-            const nuevoSaldoFinal = parseFloat(creditoSeleccionadoCobro.saldoNeto) + montoReversado;
+            const nuevoSaldoFinal = (nuevoSaldoRealCalculado !== null && !isNaN(nuevoSaldoRealCalculado))
+                ? nuevoSaldoRealCalculado
+                : Math.max(0, redondearMonedaPago(
+                    (parseFloat(creditoAct.total_pagar || 0) + parseFloat(creditoAct.monto_mora || 0)) -
+                    (abonosClienteActual || []).filter(a => a.id != idNum).reduce((acc, p) => acc + parseFloat(p.abono_total || 0), 0)
+                ));
+
             const cuotasTotales = parseInt(creditoAct.num_cuotas) || 1;
             let cuotasPendientes = Math.ceil(nuevoSaldoFinal / (parseFloat(creditoAct.valor_cuota) || 1));
             if (cuotasPendientes > cuotasTotales) cuotasPendientes = cuotasTotales;
