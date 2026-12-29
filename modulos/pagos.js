@@ -376,10 +376,6 @@ async function cargarEstadoCuentaCredito(idCredito) {
         abonosClienteActual = [];
     }
 
-    interesTotalPactado = redondearMonedaPago(parseFloat(encontrado.total_pagar) - parseFloat(encontrado.monto_capital));
-    const saldoRestanteNeto = Math.max(0, redondearMonedaPago(parseFloat(encontrado.total_pagar) - totalPagadoHastaHoy));
-    creditoSeleccionadoCobro.saldoNeto = saldoRestanteNeto;
-
     const cli = encontrado.clientes || {};
     const iN = (cli.nombres || '').trim().charAt(0);
     const iA = (cli.apellidos || '').trim().charAt(0);
@@ -394,14 +390,16 @@ async function cargarEstadoCuentaCredito(idCredito) {
     let textoAcuerdo = '';
     let nuevaCuotaAcuerdo = null;
     let nuevaFrecuenciaAcuerdo = null;
+    let credFull = null;
 
     try {
-        const { data: credFull } = await db.from('creditos').select('*').eq('id', encontrado.id).single();
+        const { data: credBD } = await db.from('creditos').select('*').eq('id', encontrado.id).single();
+        credFull = credBD || null;
 
         if (credFull) {
             textoAcuerdo = credFull.acuerdo_pago || '';
 
-            if (encontrado.estado === 'congelado' && textoAcuerdo.trim() !== '') {
+            if (credFull.estado === 'congelado' && textoAcuerdo.trim() !== '') {
                 const acuerdoLower = textoAcuerdo.toLowerCase();
                 const matchMonto = textoAcuerdo.match(/\$?\s*(\d+(\.\d{1,2})?)/);
                 if (matchMonto) nuevaCuotaAcuerdo = parseFloat(matchMonto[1]);
@@ -424,6 +422,20 @@ async function cargarEstadoCuentaCredito(idCredito) {
         }
     } catch (errorCRE) {}
 
+    // ✅ CÁLCULO REAL UNIFICADO (TOTAL ORIGINAL + MORA - TODOS LOS ABONOS)
+    const fuenteCred = credFull || encontrado;
+    const totalPagarBase = parseFloat(fuenteCred.total_pagar || 0);
+    const montoCapitalBase = parseFloat(fuenteCred.monto_capital || 0);
+    const moraGuardada = parseFloat(fuenteCred.monto_mora || 0);
+
+    interesTotalPactado = redondearMonedaPago(totalPagarBase - montoCapitalBase);
+    const saldoRestanteNeto = Math.max(0, redondearMonedaPago(totalPagarBase - totalPagadoHastaHoy));
+    const saldoFinalMora = Math.max(0, redondearMonedaPago((totalPagarBase + moraGuardada) - totalPagadoHastaHoy));
+
+    creditoSeleccionadoCobro.monto_mora = moraGuardada;
+    creditoSeleccionadoCobro.saldoNeto = saldoRestanteNeto;
+    creditoSeleccionadoCobro.saldoTotalConMora = saldoFinalMora;
+
     const codigoCifrado = typeof cifrarNumeroCredito === 'function' ? cifrarNumeroCredito(numCre).toUpperCase() : '?';
 
     document.getElementById('lbl-recaudacion-ref').innerHTML = `REF: ${refFinal} | CRÉDITO #${encontrado.id} | CRE #${numCre} [${codigoCifrado}] &nbsp;&nbsp;|&nbsp;&nbsp; 📅 <span style="background:#fff; padding: 2px 6px; border-radius: 4px; border: 1px dashed #cbd5e1; font-weight: bold; color: #475569; font-size: 10px; display: inline-block; transform: translateY(-1px);">${fechaEmisionStr}</span>`;
@@ -440,22 +452,19 @@ async function cargarEstadoCuentaCredito(idCredito) {
     }
 
     const cajaBanderas = document.getElementById('contenedor-banderas-recaudacion');
-    if (encontrado.estado === 'congelado' && textoAcuerdo.trim() !== '') {
+    if (fuenteCred.estado === 'congelado' && textoAcuerdo.trim() !== '') {
         cajaBanderas.innerHTML = `<div style="background: linear-gradient(135deg, #fef08a 0%, #fde047 100%); border: 1px solid #eab308; border-left: 6px solid #ca8a04; border-radius: 8px; padding: 12px 15px; margin-top: 10px;"><div style="display: flex; align-items: center; gap: 8px; margin-bottom: 5px;"><span style="font-size: 18px;">🤝</span><span style="color: #854d0e; font-weight: 900; font-size: 14px; text-transform: uppercase;">Acuerdo de Refinanciamiento Activo</span></div><div style="color: #422006; font-size: 14px; font-weight: bold; padding-left: 26px;">"${textoAcuerdo}"</div></div>`;
-    } else if (encontrado.estado === 'congelado' && textoAcuerdo.trim() === '') {
+    } else if (fuenteCred.estado === 'congelado' && textoAcuerdo.trim() === '') {
         cajaBanderas.innerHTML = `<div style="background: #e0f2fe; border: 1px solid #bae6fd; border-left: 6px solid #0284c7; border-radius: 8px; padding: 10px 15px; margin-top: 10px;"><div style="display: flex; align-items: center; gap: 8px;"><span style="font-size: 16px;">🧊</span><span style="color: #0369a1; font-weight: 800; font-size: 13px;">Cuenta Protegida (Sin acuerdo escrito)</span></div></div>`;
     } else {
         cajaBanderas.innerHTML = '';
     }
 
-    const moraGuardada = parseFloat(encontrado.monto_mora) || 0;
-    const saldoFinalMora = redondearMonedaPago(saldoRestanteNeto + moraGuardada);
-
-    const frecuenciaBruta = (encontrado.frecuencia_pago || 'DIARIO').toUpperCase();
+    const frecuenciaBruta = (fuenteCred.frecuencia_pago || 'DIARIO').toUpperCase();
     const frecuenciaFinal = nuevaFrecuenciaAcuerdo !== null ? nuevaFrecuenciaAcuerdo : frecuenciaBruta.replace('📅', '').trim();
 
-    const numeroCuotasOriginales = parseInt(encontrado.num_cuotas) || 1;
-    const cuotaPuraCalculada = parseFloat(encontrado.valor_cuota) || (parseFloat(encontrado.total_pagar) / numeroCuotasOriginales);
+    const numeroCuotasOriginales = parseInt(fuenteCred.num_cuotas) || 1;
+    const cuotaPuraCalculada = parseFloat(fuenteCred.valor_cuota) || (totalPagarBase / numeroCuotasOriginales);
 
     let cuotaFinal = nuevaCuotaAcuerdo !== null ? nuevaCuotaAcuerdo : cuotaPuraCalculada;
 
@@ -474,7 +483,8 @@ async function cargarEstadoCuentaCredito(idCredito) {
     const elCuotas = document.getElementById('lbl-recaudacion-num-cuotas');
     if (elCuotas) {
         const valorDeCuota = cuotaFinal || 1;
-        let cuotasPendientes = Math.ceil(saldoRestanteNeto / valorDeCuota);
+        let cuotasPendientes = Math.ceil(saldoFinalMora / valorDeCuota);
+        if (cuotasPendientes > numeroCuotasOriginales) cuotasPendientes = numeroCuotasOriginales;
         if (cuotasPendientes < 0) cuotasPendientes = 0;
 
         let cuotasPagadas = numeroCuotasOriginales - cuotasPendientes;
@@ -491,13 +501,16 @@ async function cargarEstadoCuentaCredito(idCredito) {
         <span style="font-size: 18px; font-weight: 900; color: #dc2626;">$${saldoFinalMora.toFixed(2)}</span>`;
 
     if (moraGuardada > 0) {
-        htmlSaldoNeto += `<span style="font-size: 11px; font-weight: normal; color: #64748b;">(Incluye $${moraGuardada.toFixed(2)} de mora)</span>`;
+        const etiquetaMora = saldoFinalMora < moraGuardada
+            ? `(Mora aplicada: $${moraGuardada.toFixed(2)})`
+            : `(Incluye $${moraGuardada.toFixed(2)} de mora)`;
+        htmlSaldoNeto += `<span style="font-size: 11px; font-weight: normal; color: #64748b;">${etiquetaMora}</span>`;
     } else if (ultimaAccion.includes('Refinanciamiento') || ultimaAccion.includes('Renovación')) {
         htmlSaldoNeto += `<span style="font-size: 11px; font-weight: bold; color: #8b5cf6;">(Capital Refinanciado)</span>`;
     }
     htmlSaldoNeto += `</div>`;
 
-    const totalVisual = parseFloat(encontrado.valor_cuota) * numeroCuotasOriginales;
+    const totalVisual = parseFloat(fuenteCred.valor_cuota) * numeroCuotasOriginales;
     document.getElementById('lbl-recaudacion-total').innerText = `$${totalVisual.toFixed(2)}`;
     document.getElementById('lbl-recaudacion-saldo').innerHTML = htmlSaldoNeto;
 
@@ -1312,12 +1325,14 @@ async function reenviarReciboAbono(idAbono) {
         const pagosHastaAqui = abonosClienteActual.filter(a => new Date(a.fecha_pago) <= fPago);
         const totalPagadoHastaAqui = pagosHastaAqui.reduce((sum, a) => sum + parseFloat(a.abono_total || 0), 0);
 
-        let saldoEnEseMomento = parseFloat(creditoSeleccionadoCobro.total_pagar) - totalPagadoHastaAqui;
-        if (saldoEnEseMomento < 0) saldoEnEseMomento = 0;
+        const totalPagarBase = parseFloat(creditoSeleccionadoCobro.total_pagar || 0);
+        const moraAplicada = parseFloat(creditoSeleccionadoCobro.monto_mora || 0);
+        const saldoEnEseMomento = Math.max(0, redondearMonedaPago((totalPagarBase + moraAplicada) - totalPagadoHastaAqui));
 
         const cuotasTotales = parseInt(creditoSeleccionadoCobro.num_cuotas) || 1;
         const valorDeCuota = parseFloat(creditoSeleccionadoCobro.valor_cuota) || 1;
         let cuotasPendientes = Math.ceil(saldoEnEseMomento / valorDeCuota);
+        if (cuotasPendientes > cuotasTotales) cuotasPendientes = cuotasTotales;
         if (cuotasPendientes < 0) cuotasPendientes = 0;
 
         const metodoPago = abono.forma_pago || 'efectivo';
@@ -1472,7 +1487,9 @@ async function procesarCobroOficial() {
     }
 
     const moraExtra = parseFloat(creditoSeleccionadoCobro.monto_mora) || 0;
-    const saldoRealTotal = redondearMonedaPago(parseFloat(creditoSeleccionadoCobro.saldoNeto) + moraExtra);
+    const saldoRealTotal = (typeof creditoSeleccionadoCobro.saldoTotalConMora === 'number' && !isNaN(creditoSeleccionadoCobro.saldoTotalConMora))
+        ? creditoSeleccionadoCobro.saldoTotalConMora
+        : Math.max(0, redondearMonedaPago(parseFloat(creditoSeleccionadoCobro.saldoNeto || 0) + moraExtra));
 
     if (montoInput > saldoRealTotal) {
         alert(`⚠️ Alerta: El abono no puede ser mayor al saldo pendiente actual ($${saldoRealTotal.toFixed(2)}).`);
@@ -1498,19 +1515,41 @@ async function procesarCobroOficial() {
     const db = getDbPagos();
 
     try {
-        const { data: pagosPrevios } = await db
-            .from('historial_pagos')
-            .select('abono_total')
-            .eq('id_credito', creditoSeleccionadoCobro.id);
+        // Lectura fresca desde Supabase para cálculo exacto de saldo, mora e interés
+        const [resCredFresco, resPagosPrevios] = await Promise.all([
+            db.from('creditos')
+                .select('total_pagar, monto_capital, monto_mora, num_cuotas, valor_cuota')
+                .eq('id', creditoSeleccionadoCobro.id)
+                .single(),
+            db.from('historial_pagos')
+                .select('abono_total, monto_interes')
+                .eq('id_credito', creditoSeleccionadoCobro.id)
+        ]);
+
+        const credFresco = resCredFresco.data || creditoSeleccionadoCobro;
+        const pagosPrevios = resPagosPrevios.data || [];
 
         let totalAbonadoPrevio = 0;
-        if (pagosPrevios) {
-            totalAbonadoPrevio = pagosPrevios.reduce((acc, p) => acc + (parseFloat(p.abono_total) || 0), 0);
+        let interesYaPagadoReal = 0;
+        pagosPrevios.forEach(p => {
+            totalAbonadoPrevio += parseFloat(p.abono_total || 0);
+            interesYaPagadoReal += parseFloat(p.monto_interes || 0);
+        });
+        const numeroNuevoPago = pagosPrevios.length + 1;
+
+        const totalPagarReal = parseFloat(credFresco.total_pagar || 0);
+        const montoCapitalReal = parseFloat(credFresco.monto_capital || 0);
+        const moraRealBD = parseFloat(credFresco.monto_mora || 0);
+        const saldoAntesDelPago = Math.max(0, redondearMonedaPago((totalPagarReal + moraRealBD) - totalAbonadoPrevio));
+
+        if (montoInput > saldoAntesDelPago) {
+            alert(`⚠️ Alerta: El abono ($${montoInput.toFixed(2)}) supera el saldo pendiente real actualizado ($${saldoAntesDelPago.toFixed(2)}).`);
+            return;
         }
-        const numeroNuevoPago = (pagosPrevios ? pagosPrevios.length : 0) + 1;
 
         // 🔥 REGLA DE ORO ALPHA: Primero asegura Interés + Mora, excedente va a Capital
-        const interesFaltantePorAsegurar = redondearMonedaPago((interesTotalPactado + moraExtra) - interesYaPagado);
+        const interesPactadoReal = redondearMonedaPago(totalPagarReal - montoCapitalReal);
+        const interesFaltantePorAsegurar = redondearMonedaPago((interesPactadoReal + moraRealBD) - interesYaPagadoReal);
         let finalInteres = 0;
         let finalCapital = 0;
 
@@ -1578,7 +1617,6 @@ async function procesarCobroOficial() {
             const saldoCajaAnt = redondearMonedaPago(perfilCob.saldo_caja);
             const saldoIntAnt = redondearMonedaPago(perfilCob.saldo_interes);
 
-            // Si es EFECTIVO suma a sus bóvedas; si es TRANSFERENCIA no infla su efectivo disponible
             const saldoCajaNuevo = esTransferenciaCob ? saldoCajaAnt : redondearMonedaPago(saldoCajaAnt + finalCapital);
             const saldoIntNuevo = esTransferenciaCob ? saldoIntAnt : redondearMonedaPago(saldoIntAnt + finalInteres);
 
@@ -1686,10 +1724,11 @@ async function procesarCobroOficial() {
         }
 
         // =================================================================
-        // 🧮 CÁLCULO DE SALDO RESIDUAL Y ACTUALIZACIÓN DE CRÉDITO
+        // 🧮 CÁLCULO DE SALDO RESIDUAL REAL (TOTAL + MORA - TODOS LOS ABONOS)
         // =================================================================
-        const nuevoSaldo = Math.max(0, redondearMonedaPago(saldoRealTotal - montoInput));
+        const nuevoSaldo = Math.max(0, redondearMonedaPago((totalPagarReal + moraRealBD) - (totalAbonadoPrevio + montoInput)));
         const esCancelacionTotal = nuevoSaldo <= 0;
+        creditoSeleccionadoCobro.saldoTotalConMora = nuevoSaldo;
 
         if (esCancelacionTotal) {
             await db
@@ -1743,9 +1782,10 @@ async function procesarCobroOficial() {
 
             const fechaHoraComprobante = formatearFechaPagoAlpha(new Date(), ' | ', false);
 
-            const cuotasTotales = parseInt(creditoSeleccionadoCobro.num_cuotas) || 1;
-            const valorDeCuota = parseFloat(creditoSeleccionadoCobro.valor_cuota) || 1;
+            const cuotasTotales = parseInt(credFresco.num_cuotas || creditoSeleccionadoCobro.num_cuotas) || 1;
+            const valorDeCuota = parseFloat(credFresco.valor_cuota || creditoSeleccionadoCobro.valor_cuota) || 1;
             let cuotasPendientes = Math.ceil(nuevoSaldo / valorDeCuota);
+            if (cuotasPendientes > cuotasTotales) cuotasPendientes = cuotasTotales;
             if (cuotasPendientes < 0) cuotasPendientes = 0;
 
             let infoMetodo = `💳 Método: ${metodoPago.toUpperCase()}`;
