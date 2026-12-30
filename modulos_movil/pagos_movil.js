@@ -1349,18 +1349,39 @@ document.getElementById('contenedor-multicredito').style.display = 'block';
     async function cargarEstadoCuentaCreditoMovil(idCreditoInput) {
         if (!idCreditoInput) return;
 
+        const r2 = (v) => Math.round((parseFloat(v) || 0) * 100) / 100;
         const idCredito = parseInt(idCreditoInput, 10);
 
         const supa = await esperarSupabase();
+        let credFrescoBD = null;
         try {
-            const { data: pagosFrescos } = await supa.from('historial_pagos').select('id_credito, abono_total, monto_interes, fecha_pago').eq('id_credito', idCredito);
-            if (pagosFrescos) {
-                windowPagosGlobal = windowPagosGlobal.filter(p => p.id_credito !== idCredito).concat(pagosFrescos);
+            const [resPagos, resCred] = await Promise.all([
+                supa.from('historial_pagos').select('id_credito, abono_total, monto_interes, fecha_pago').eq('id_credito', idCredito),
+                supa.from('creditos').select('*').eq('id', idCredito).single()
+            ]);
+            if (resPagos.data) {
+                windowPagosGlobal = windowPagosGlobal.filter(p => p.id_credito !== idCredito).concat(resPagos.data);
             }
-        } catch (e) { console.error("Error refrescando pagos:", e); }
+            if (resCred.data) {
+                credFrescoBD = resCred.data;
+            }
+        } catch (e) { console.error("Error refrescando pagos/crédito:", e); }
 
         const encontrado = (window.listaCreditosActivosCliente || []).find(c => c.id === idCredito);
         if (!encontrado) return;
+
+        if (credFrescoBD) {
+            encontrado.total_pagar = credFrescoBD.total_pagar;
+            encontrado.monto_capital = credFrescoBD.monto_capital;
+            encontrado.monto_mora = credFrescoBD.monto_mora;
+            encontrado.valor_cuota = credFrescoBD.valor_cuota;
+            encontrado.frecuencia_pago = credFrescoBD.frecuencia_pago;
+            encontrado.estado = credFrescoBD.estado;
+            encontrado.acuerdo_pago = credFrescoBD.acuerdo_pago;
+            encontrado.fecha_vencimiento_actual = credFrescoBD.fecha_vencimiento_actual;
+            encontrado.num_cuotas = credFrescoBD.num_cuotas;
+        }
+
         window.creditoSeleccionadoCobro = encontrado;
 
         let totalPagadoHastaHoy = 0;
@@ -1373,9 +1394,16 @@ document.getElementById('contenedor-multicredito').style.display = 'block';
             }
         });
 
-        windowInteresTotalPactado = parseFloat(encontrado.total_pagar) - parseFloat(encontrado.monto_capital);
-        const saldoRestanteNeto = parseFloat(encontrado.total_pagar) - totalPagadoHastaHoy;
-        window.creditoSeleccionadoCobro.saldoNeto = saldoRestanteNeto > 0 ? saldoRestanteNeto : 0;
+        const totalPagarBase = parseFloat(encontrado.total_pagar || 0);
+        const montoCapitalBase = parseFloat(encontrado.monto_capital || 0);
+        const moraGuardada = parseFloat(encontrado.monto_mora || 0);
+
+        windowInteresTotalPactado = r2(totalPagarBase - montoCapitalBase);
+        const saldoRestanteNeto = Math.max(0, r2(totalPagarBase - totalPagadoHastaHoy));
+        const saldoFinalMora = Math.max(0, r2((totalPagarBase + moraGuardada) - totalPagadoHastaHoy));
+
+        window.creditoSeleccionadoCobro.saldoNeto = saldoRestanteNeto;
+        window.creditoSeleccionadoCobro.saldoRealConMora = saldoFinalMora;
 
         const cli = encontrado.clientes || {};
         const iN = (cli.nombres || '').trim().charAt(0);
@@ -1385,7 +1413,7 @@ document.getElementById('contenedor-multicredito').style.display = 'block';
 
         let numeroCredito = 1;
         if (window.listaCreditosActivosCliente) {
-            const todosDelCliente = window.listaCreditosActivosCliente.sort((a, b) => a.id - b.id);
+            const todosDelCliente = [...window.listaCreditosActivosCliente].sort((a, b) => a.id - b.id);
             numeroCredito = todosDelCliente.findIndex(c => c.id === idCredito) + 1;
         }
         const creCifrado = cifrarNumeroCreditoMovil(numeroCredito);
@@ -1441,10 +1469,13 @@ document.getElementById('contenedor-multicredito').style.display = 'block';
             document.getElementById('lbl-recaudacion-frecuencia').innerHTML = frecuenciaFinal;
         }
 
-        document.getElementById('lbl-recaudacion-total').innerHTML = `<strong>$${parseFloat(encontrado.total_pagar).toFixed(2)}</strong>`;
+        document.getElementById('lbl-recaudacion-total').innerHTML = `<strong>$${totalPagarBase.toFixed(2)}</strong>`;
 
-        let cuotasPendientes = Math.ceil(window.creditoSeleccionadoCobro.saldoNeto / cuotaFinal);
         const numeroCuotasOriginales = parseInt(encontrado.num_cuotas) || 1;
+        let cuotasPendientes = Math.ceil(saldoFinalMora / (cuotaFinal || 1));
+        if (cuotasPendientes > numeroCuotasOriginales) cuotasPendientes = numeroCuotasOriginales;
+        if (cuotasPendientes < 0) cuotasPendientes = 0;
+
         let cuotasPagadas = numeroCuotasOriginales - cuotasPendientes;
         if (cuotasPagadas < 0) cuotasPagadas = 0;
 
@@ -1452,16 +1483,14 @@ document.getElementById('contenedor-multicredito').style.display = 'block';
 
         document.getElementById('lbl-recaudacion-num-cuotas').innerHTML = `${textoCuotasTotales} <div style="display: flex; gap: 4px; margin-top: 4px; justify-content: flex-end;"><span style="color: #15803d; font-size: 10px; font-weight: bold;">(✔️ ${cuotasPagadas} Pagadas)</span> <span style="color: #ef4444; font-size: 10px; font-weight: bold;">(${cuotasPendientes} Pendientes)</span></div>`;
 
-        const moraGuardada = parseFloat(encontrado.monto_mora) || 0;
-        const saldoRealCalculado = (parseFloat(encontrado.total_pagar) + moraGuardada) - totalPagadoHastaHoy;
-        const saldoFinalMora = saldoRealCalculado > 0 ? saldoRealCalculado : 0;
-        window.creditoSeleccionadoCobro.saldoRealConMora = parseFloat(saldoFinalMora.toFixed(2));
-
         let htmlSaldoNeto = `<div style="display: flex; flex-direction: column; align-items: flex-end; line-height: 1.2;">
             <span style="font-size: 24px; font-weight: 900; color: #dc2626; white-space: nowrap;">$${saldoFinalMora.toFixed(2)}</span>`;
 
         if (moraGuardada > 0) {
-            htmlSaldoNeto += `<span style="font-size: 11px; font-weight: normal; color: #475569; margin-top: 4px; white-space: nowrap;">(Incl. $${moraGuardada.toFixed(2)} mora)</span>`;
+            const etiquetaMora = saldoFinalMora < moraGuardada
+                ? `(Mora aplicada: $${moraGuardada.toFixed(2)})`
+                : `(Incl. $${moraGuardada.toFixed(2)} mora)`;
+            htmlSaldoNeto += `<span style="font-size: 11px; font-weight: normal; color: #475569; margin-top: 4px; white-space: nowrap;">${etiquetaMora}</span>`;
         }
         htmlSaldoNeto += `</div>`;
 
@@ -1477,6 +1506,9 @@ document.getElementById('contenedor-multicredito').style.display = 'block';
         }
 
         let montoSugerido = cuotaFinal;
+        if (frecuenciaFinal.includes('MENSUAL') && numeroCuotasOriginales === 1) {
+            montoSugerido = saldoFinalMora;
+        }
         if (saldoFinalMora < montoSugerido) {
             montoSugerido = saldoFinalMora > 0 ? saldoFinalMora : 0;
         }
@@ -1522,7 +1554,8 @@ document.getElementById('contenedor-multicredito').style.display = 'block';
     // 🔥 EL MOTOR PRINCIPAL: PROCESAR COBRO EN EL MÓVIL 🔥
     // =========================================================
     async function procesarCobroOficial() {
-        const montoInput = parseFloat(document.getElementById('monto-cobro-input').value);
+        const r2 = (v) => Math.round((parseFloat(v) || 0) * 100) / 100;
+        const montoInput = r2(document.getElementById('monto-cobro-input').value);
         const metodoPago = document.getElementById('metodo-pago-seleccionado').value;
         const detallesBanco = document.getElementById('input-detalles-banco').value.trim();
 
@@ -1537,9 +1570,9 @@ document.getElementById('contenedor-multicredito').style.display = 'block';
         }
 
         const moraExtra = parseFloat(window.creditoSeleccionadoCobro.monto_mora) || 0;
-        const saldoRealTotal = (typeof window.creditoSeleccionadoCobro.saldoRealConMora === 'number')
+        const saldoRealTotal = (typeof window.creditoSeleccionadoCobro.saldoRealConMora === 'number' && !isNaN(window.creditoSeleccionadoCobro.saldoRealConMora))
             ? window.creditoSeleccionadoCobro.saldoRealConMora
-            : Math.max(0, parseFloat(window.creditoSeleccionadoCobro.saldoNeto || 0) + moraExtra);
+            : Math.max(0, r2(parseFloat(window.creditoSeleccionadoCobro.saldoNeto || 0) + moraExtra));
 
         if (montoInput > saldoRealTotal) {
             alert(`⚠️ El abono no puede ser mayor al saldo pendiente actual ($${saldoRealTotal.toFixed(2)}).`);
@@ -1564,7 +1597,39 @@ document.getElementById('contenedor-multicredito').style.display = 'block';
         const supa = await esperarSupabase();
 
         try {
-            const interesFaltante = (windowInteresTotalPactado + moraExtra) - windowInteresYaPagado;
+            const [resCredFresco, resPagosExistentes] = await Promise.all([
+                supa.from('creditos')
+                    .select('total_pagar, monto_capital, monto_mora, num_cuotas, valor_cuota')
+                    .eq('id', window.creditoSeleccionadoCobro.id)
+                    .single(),
+                supa.from('historial_pagos')
+                    .select('id, abono_total, monto_interes')
+                    .eq('id_credito', window.creditoSeleccionadoCobro.id)
+            ]);
+
+            const credFresco = resCredFresco.data || window.creditoSeleccionadoCobro;
+            const pagosExistentes = resPagosExistentes.data || [];
+
+            let totalAbonadoPrevio = 0;
+            let interesYaPagadoReal = 0;
+            pagosExistentes.forEach(p => {
+                totalAbonadoPrevio += parseFloat(p.abono_total || 0);
+                interesYaPagadoReal += parseFloat(p.monto_interes || 0);
+            });
+            const numeroNuevoPago = pagosExistentes.length + 1;
+
+            const totalPagarReal = parseFloat(credFresco.total_pagar || 0);
+            const montoCapitalReal = parseFloat(credFresco.monto_capital || 0);
+            const moraRealBD = parseFloat(credFresco.monto_mora || 0);
+            const saldoAntesDelPago = Math.max(0, r2((totalPagarReal + moraRealBD) - totalAbonadoPrevio));
+
+            if (montoInput > saldoAntesDelPago) {
+                alert(`⚠️ El abono ($${montoInput.toFixed(2)}) supera el saldo pendiente real actualizado ($${saldoAntesDelPago.toFixed(2)}).`);
+                return;
+            }
+
+            const interesPactadoReal = r2(totalPagarReal - montoCapitalReal);
+            const interesFaltante = r2((interesPactadoReal + moraRealBD) - interesYaPagadoReal);
             let finalInteres = 0; let finalCapital = 0;
 
             if (interesFaltante > 0) {
@@ -1572,18 +1637,11 @@ document.getElementById('contenedor-multicredito').style.display = 'block';
                     finalInteres = montoInput;
                 } else {
                     finalInteres = interesFaltante;
-                    finalCapital = montoInput - interesFaltante;
+                    finalCapital = r2(montoInput - interesFaltante);
                 }
             } else {
                 finalCapital = montoInput;
             }
-
-            const { data: pagosExistentes } = await supa.from('historial_pagos').select('id, abono_total').eq('id_credito', window.creditoSeleccionadoCobro.id);
-            let totalAbonadoPrevio = 0;
-            if (pagosExistentes) {
-                totalAbonadoPrevio = pagosExistentes.reduce((acc, p) => acc + (parseFloat(p.abono_total) || 0), 0);
-            }
-            const numeroNuevoPago = (pagosExistentes ? pagosExistentes.length : 0) + 1;
 
             const { error: errHistorial } = await supa.from('historial_pagos').insert([{
                 id_credito: window.creditoSeleccionadoCobro.id,
@@ -1603,18 +1661,21 @@ document.getElementById('contenedor-multicredito').style.display = 'block';
                 const { data: cajasTarget } = await supa.from('cajas_capital').select('id, saldo_actual').eq('tipo', tipoCaja).limit(1);
                 if (cajasTarget && cajasTarget.length > 0) {
                     const cajaId = cajasTarget[0].id;
-                    const nuevoSaldoCaja = parseFloat(cajasTarget[0].saldo_actual || 0) + finalCapital;
+                    const nuevoSaldoCaja = r2(parseFloat(cajasTarget[0].saldo_actual || 0) + finalCapital);
                     await supa.from('cajas_capital').update({ saldo_actual: nuevoSaldoCaja }).eq('id', cajaId);
                 }
             }
 
-            const deudaTotalReal = parseFloat(window.creditoSeleccionadoCobro.total_pagar || 0) + moraExtra;
-            const nuevoSaldo = Math.max(0, parseFloat((deudaTotalReal - (totalAbonadoPrevio + montoInput)).toFixed(2)));
+            const deudaTotalReal = totalPagarReal + moraRealBD;
+            const nuevoSaldo = Math.max(0, r2(deudaTotalReal - (totalAbonadoPrevio + montoInput)));
             const esCancelacionTotal = nuevoSaldo <= 0;
+            window.creditoSeleccionadoCobro.saldoRealConMora = nuevoSaldo;
 
             if (esCancelacionTotal) {
-                await supa.from('creditos').update({ estado: 'finalizado', acuerdo_pago: '' }).eq('id', window.creditoSeleccionadoCobro.id);
+                await supa.from('creditos').update({ estado: 'finalizado', acuerdo_pago: '', saldo_pendiente: 0 }).eq('id', window.creditoSeleccionadoCobro.id);
             } else {
+                await supa.from('creditos').update({ saldo_pendiente: nuevoSaldo }).eq('id', window.creditoSeleccionadoCobro.id);
+
                 // 🚀 REPROGRAMAR LA FECHA DE COBRO
                 try {
                     const { data: dbCredito } = await supa
@@ -1725,9 +1786,10 @@ document.getElementById('contenedor-multicredito').style.display = 'block';
                 horas = horas % 12 || 12;
                 const fechaHoraComprobante = `${dias[ahora.getDay()]} ${String(ahora.getDate()).padStart(2, '0')}/${meses[ahora.getMonth()]}/${String(ahora.getFullYear()).slice(-2)} | ${String(horas).padStart(2, '0')}:${minutos} ${ampm}`;
 
-                const cuotasTotales = parseInt(window.creditoSeleccionadoCobro.num_cuotas) || 1;
-                const valorDeCuota = parseFloat(window.creditoSeleccionadoCobro.valor_cuota) || 1;
+                const cuotasTotales = parseInt(credFresco.num_cuotas || window.creditoSeleccionadoCobro.num_cuotas) || 1;
+                const valorDeCuota = parseFloat(credFresco.valor_cuota || window.creditoSeleccionadoCobro.valor_cuota) || 1;
                 let cuotasPendientes = Math.ceil(nuevoSaldo / valorDeCuota);
+                if (cuotasPendientes > cuotasTotales) cuotasPendientes = cuotasTotales;
                 if (cuotasPendientes < 0) cuotasPendientes = 0;
 
                 let infoMetodo = `💳 Método: ${metodoPago.toUpperCase()}`;
@@ -1941,6 +2003,7 @@ document.getElementById('contenedor-multicredito').style.display = 'block';
     // 📩 REENVIAR RECIBO DE ABONO MÓVIL (IMAGEN EN WHATSAPP + SMS + CENTRAL ALPHA)
     // -------------------------------------------------------------------------
     async function reenviarReciboAbono(idAbono) {
+        const r2 = (v) => Math.round((parseFloat(v) || 0) * 100) / 100;
         const abono = abonosClienteActual.find(a => a.id == idAbono);
         if (!abono) {
             alert("⚠️ Error: No se encontró la información de este abono.");
@@ -1996,7 +2059,7 @@ document.getElementById('contenedor-multicredito').style.display = 'block';
                 if (cajaData && cajaData.length > 0) {
                     await supa
                         .from('cajas_capital')
-                        .update({ saldo_actual: parseFloat(cajaData[0].saldo_actual) + 0.50 })
+                        .update({ saldo_actual: r2(parseFloat(cajaData[0].saldo_actual) + 0.50) })
                         .eq('id', cajaData[0].id);
                 }
             }
@@ -2029,14 +2092,26 @@ document.getElementById('contenedor-multicredito').style.display = 'block';
 
             const fechaHoraSMS = `${dias[fPago.getDay()]} ${String(fPago.getDate()).padStart(2, '0')}/${meses[fPago.getMonth()]}/${fPago.getFullYear()} | ${String(horas).padStart(2, '0')}:${minutos} ${ampm}`;
 
-            // 6. Matemática reconstructiva: saldo y cuotas exactos de ese momento
+            // 6. Matemática reconstructiva REAL con mora (lectura fresca de crédito)
+            const { data: credBD } = await supa
+                .from('creditos')
+                .select('total_pagar, monto_mora, num_cuotas, valor_cuota')
+                .eq('id', window.creditoSeleccionadoCobro.id)
+                .single();
+            const fuenteCred = credBD || window.creditoSeleccionadoCobro;
+
             const pagosHastaAqui = abonosClienteActual.filter(a => new Date(a.fecha_pago) <= fPago);
             const totalPagadoHastaAqui = pagosHastaAqui.reduce((sum, a) => sum + parseFloat(a.abono_total || 0), 0);
-            let saldoEnEseMomento = parseFloat(window.creditoSeleccionadoCobro.total_pagar) - totalPagadoHastaAqui;
-            if (saldoEnEseMomento < 0) saldoEnEseMomento = 0;
 
-            const cuotasTotales = parseInt(window.creditoSeleccionadoCobro.num_cuotas) || 1;
-            const cuotasPendientes = Math.max(0, Math.ceil(saldoEnEseMomento / (parseFloat(window.creditoSeleccionadoCobro.valor_cuota) || 1)));
+            const totalPagarBase = parseFloat(fuenteCred.total_pagar || 0);
+            const moraAplicada = parseFloat(fuenteCred.monto_mora || 0);
+            const saldoEnEseMomento = Math.max(0, r2((totalPagarBase + moraAplicada) - totalPagadoHastaAqui));
+
+            const cuotasTotales = parseInt(fuenteCred.num_cuotas) || 1;
+            const valorDeCuota = parseFloat(fuenteCred.valor_cuota) || 1;
+            let cuotasPendientes = Math.ceil(saldoEnEseMomento / valorDeCuota);
+            if (cuotasPendientes > cuotasTotales) cuotasPendientes = cuotasTotales;
+            if (cuotasPendientes < 0) cuotasPendientes = 0;
 
             const metodoPago = abono.forma_pago || 'efectivo';
             const esTransferencia = metodoPago.toLowerCase() === 'transferencia' && abono.detalles_banco;
@@ -2096,10 +2171,12 @@ document.getElementById('contenedor-multicredito').style.display = 'block';
             alert("Error: " + e.message);
         }
     }
+
     // -------------------------------------------------------------------------
-    // ✏️ EDITAR ABONO MÓVIL (Cajas + Fechas + Central Unificada Alpha)
+    // ✏️ EDITAR ABONO MÓVIL (Cajas + Fechas + Saldo/Estado + Central Unificada)
     // -------------------------------------------------------------------------
     async function editarAbono(idAbono) {
+        const r2 = (v) => Math.round((parseFloat(v) || 0) * 100) / 100;
         const idNum = parseInt(idAbono);
         const esValido = await validarRegla24HorasAbono(idNum);
         if (!esValido) return;
@@ -2120,12 +2197,11 @@ document.getElementById('contenedor-multicredito').style.display = 'block';
             let nuevoMonto = prompt(`✏️ EDICIÓN DE ABONO #${numPago}\n\nMonto actual: $${montoAnterior.toFixed(2)}\n\nEscribe el NUEVO monto total correcto:`, montoAnterior);
             if (!nuevoMonto || isNaN(nuevoMonto)) return;
 
-            nuevoMonto = parseFloat(nuevoMonto);
+            nuevoMonto = r2(nuevoMonto);
             if (nuevoMonto <= 0) { alert("❌ El monto debe ser mayor a cero."); return; }
 
             if (!confirm(`¿Confirmas cambiar el abono de $${montoAnterior.toFixed(2)} a $${nuevoMonto.toFixed(2)}?`)) return;
 
-            // 🪟 NUEVA VENTANA MODERNA DE 4 BOTONES (Reemplaza al confirm viejo)
             const cliModal = window.creditoSeleccionadoCobro?.clientes || {};
             const nombreModal = `${cliModal.nombres || ''} ${cliModal.apellidos || ''}`.trim().toUpperCase();
             const canalElegido = typeof window.elegirCanalComunicacionAlpha === 'function'
@@ -2137,19 +2213,19 @@ document.getElementById('contenedor-multicredito').style.display = 'block';
                 : 'ninguno';
 
             const moraExtra = parseFloat(creditoAct.monto_mora) || 0;
-            const interesPactadoTotal = parseFloat(creditoAct.total_pagar) - parseFloat(creditoAct.monto_capital) + moraExtra;
+            const interesPactadoTotal = r2(parseFloat(creditoAct.total_pagar || 0) - parseFloat(creditoAct.monto_capital || 0) + moraExtra);
 
             const { data: otrosPagos } = await supa.from('historial_pagos').select('monto_interes').eq('id_credito', abonoActual.id_credito).neq('id', idNum);
             let interesYaPagadoOtros = 0;
             if (otrosPagos) interesYaPagadoOtros = otrosPagos.reduce((sum, p) => sum + parseFloat(p.monto_interes || 0), 0);
 
-            const interesRestante = interesPactadoTotal - interesYaPagadoOtros;
+            const interesRestante = Math.max(0, r2(interesPactadoTotal - interesYaPagadoOtros));
             let nuevoInteres = 0; let nuevoCapital = 0;
 
             if (nuevoMonto <= interesRestante) {
                 nuevoInteres = nuevoMonto; nuevoCapital = 0;
             } else {
-                nuevoInteres = interesRestante; nuevoCapital = nuevoMonto - interesRestante;
+                nuevoInteres = interesRestante; nuevoCapital = r2(nuevoMonto - interesRestante);
             }
 
             const { data: updatedRows, error: errUpdate } = await supa.from('historial_pagos').update({
@@ -2164,7 +2240,7 @@ document.getElementById('contenedor-multicredito').style.display = 'block';
                 return;
             }
 
-            const diferenciaCapital = nuevoCapital - capitalViejo;
+            const diferenciaCapital = r2(nuevoCapital - capitalViejo);
 
             let creTextHistorial = "CRE # ?";
             const lblRefH = document.getElementById('lbl-recaudacion-ref');
@@ -2183,7 +2259,7 @@ document.getElementById('contenedor-multicredito').style.display = 'block';
 
                 if (cajasTarget && cajasTarget.length > 0) {
                     const cajaId = cajasTarget[0].id;
-                    const nuevoSaldoCaja = parseFloat(cajasTarget[0].saldo_actual || 0) + diferenciaCapital;
+                    const nuevoSaldoCaja = r2(parseFloat(cajasTarget[0].saldo_actual || 0) + diferenciaCapital);
                     await supa.from('cajas_capital').update({ saldo_actual: nuevoSaldoCaja }).eq('id', cajaId);
 
                     const cliInfo = window.creditoSeleccionadoCobro.clientes || {};
@@ -2197,10 +2273,33 @@ document.getElementById('contenedor-multicredito').style.display = 'block';
                 }
             }
 
-            // 🚀 Recalcular Fecha de Vencimiento (Sistema Delta Alpha)
+            // 🚀 Recalcular saldo_pendiente, estado y fecha de vencimiento (Sistema Delta Alpha)
+            let nuevoSaldoRealCalculado = null;
             try {
                 const { data: todosPagosActuales } = await supa.from('historial_pagos').select('abono_total').eq('id_credito', creditoAct.id);
                 let pagadoTotalActualizado = todosPagosActuales ? todosPagosActuales.reduce((acc, p) => acc + parseFloat(p.abono_total || 0), 0) : 0;
+
+                const saldoConMoraCalc = parseFloat(creditoAct.total_pagar || 0) + parseFloat(creditoAct.monto_mora || 0);
+                const nuevoSaldoBD = Math.max(0, r2(saldoConMoraCalc - pagadoTotalActualizado));
+                nuevoSaldoRealCalculado = nuevoSaldoBD;
+
+                let nuevoEstadoCred = creditoAct.estado;
+                if (nuevoSaldoBD <= 0 && creditoAct.estado !== 'finalizado') {
+                    nuevoEstadoCred = 'finalizado';
+                } else if (nuevoSaldoBD > 0 && creditoAct.estado === 'finalizado') {
+                    nuevoEstadoCred = 'activo';
+                }
+
+                await supa.from('creditos').update({
+                    saldo_pendiente: nuevoSaldoBD,
+                    estado: nuevoEstadoCred
+                }).eq('id', creditoAct.id);
+
+                if (window.creditoSeleccionadoCobro) {
+                    window.creditoSeleccionadoCobro.saldoRealConMora = nuevoSaldoBD;
+                    window.creditoSeleccionadoCobro.saldo_pendiente = nuevoSaldoBD;
+                    window.creditoSeleccionadoCobro.estado = nuevoEstadoCred;
+                }
 
                 const totalPagadoAntes = pagadoTotalActualizado - nuevoMonto + montoAnterior;
 
@@ -2232,7 +2331,7 @@ document.getElementById('contenedor-multicredito').style.display = 'block';
                     await supa.from('creditos').update({ fecha_vencimiento_actual: nuevaFechaCalculada }).eq('id', creditoAct.id);
                     if (window.creditoSeleccionadoCobro) window.creditoSeleccionadoCobro.fecha_vencimiento_actual = nuevaFechaCalculada;
                 }
-            } catch (e) { console.error("Error recalculando fecha en edición móvil:", e); }
+            } catch (e) { console.error("Error recalculando saldo/fecha en edición móvil:", e); }
 
             // =================================================================
             // 📡 NOTIFICACIÓN UNIFICADA (WHATSAPP EJECUTIVO / SMS COMPACTO / AMBOS)
@@ -2260,15 +2359,18 @@ document.getElementById('contenedor-multicredito').style.display = 'block';
                 h = h % 12 || 12;
                 const fechaHoraTxt = `${dias[ahora.getDay()]} ${String(ahora.getDate()).padStart(2, '0')}/${meses[ahora.getMonth()]}/${ahora.getFullYear()} | ${String(h).padStart(2, '0')}:${m} ${ampm}`;
 
-                const { data: todosLosPagos } = await supa.from('historial_pagos').select('abono_total').eq('id_credito', abonoActual.id_credito);
-                const pTotal = todosLosPagos ? todosLosPagos.reduce((s, p) => s + parseFloat(p.abono_total || 0), 0) : 0;
-
-                const saldoConMora = parseFloat(creditoAct.total_pagar) + parseFloat(creditoAct.monto_mora || 0);
-                const nuevoSaldoFinal = Math.max(0, saldoConMora - pTotal);
+                let nuevoSaldoFinal = nuevoSaldoRealCalculado;
+                if (nuevoSaldoFinal === null || isNaN(nuevoSaldoFinal)) {
+                    const { data: todosLosPagos } = await supa.from('historial_pagos').select('abono_total').eq('id_credito', abonoActual.id_credito);
+                    const pTotal = todosLosPagos ? todosLosPagos.reduce((s, p) => s + parseFloat(p.abono_total || 0), 0) : 0;
+                    const saldoConMora = parseFloat(creditoAct.total_pagar || 0) + parseFloat(creditoAct.monto_mora || 0);
+                    nuevoSaldoFinal = Math.max(0, r2(saldoConMora - pTotal));
+                }
 
                 const cuotasTotales = parseInt(creditoAct.num_cuotas) || 1;
                 const valorDeCuota = parseFloat(creditoAct.valor_cuota) || 1;
                 let cuotasPendientes = Math.ceil(nuevoSaldoFinal / valorDeCuota);
+                if (cuotasPendientes > cuotasTotales) cuotasPendientes = cuotasTotales;
                 if (cuotasPendientes < 0) cuotasPendientes = 0;
 
                 const metodoMayus = abonoActual.forma_pago ? abonoActual.forma_pago.toUpperCase() : 'EFECTIVO';
@@ -2307,17 +2409,17 @@ document.getElementById('contenedor-multicredito').style.display = 'block';
         } catch (error) { alert("❌ Error al editar: " + error.message); }
     }
 
-   // -------------------------------------------------------------------------
-    // 🚫 ELIMINAR ABONO MÓVIL (Bóveda + Cajas + Fechas + Central Unificada)
+    // -------------------------------------------------------------------------
+    // 🚫 ELIMINAR ABONO MÓVIL (Bóveda + Cajas + Saldo Real + Central Unificada)
     // -------------------------------------------------------------------------
     async function eliminarAbono(idAbono) {
+        const r2 = (v) => Math.round((parseFloat(v) || 0) * 100) / 100;
         const idNum = parseInt(idAbono);
         const esValido = await validarRegla24HorasAbono(idNum);
         if (!esValido) return;
 
         if (!confirm("⚠️ ALERTA DE AUDITORÍA GERENCIAL ⚠️\n\n¿Estás absolutamente seguro de ELIMINAR este abono de la historia?\nEl saldo de la deuda del cliente volverá a subir y las cajas se ajustarán.")) return;
 
-        // 🪟 NUEVA VENTANA MODERNA DE 4 BOTONES (Reemplaza al confirm viejo)
         const cliModal = window.creditoSeleccionadoCobro?.clientes || {};
         const nombreModal = `${cliModal.nombres || ''} ${cliModal.apellidos || ''}`.trim().toUpperCase();
         const abonoPrev = (abonosClienteActual || []).find(a => a.id == idNum);
@@ -2374,7 +2476,7 @@ document.getElementById('contenedor-multicredito').style.display = 'block';
                 const tipoCaja = (abonoABorrar.forma_pago || '').toLowerCase() === 'transferencia' ? 'banco' : 'efectivo';
                 const { data: cajas } = await supa.from('cajas_capital').select('id, saldo_actual').eq('tipo', tipoCaja).limit(1);
                 if (cajas && cajas.length > 0) {
-                    await supa.from('cajas_capital').update({ saldo_actual: parseFloat(cajas[0].saldo_actual) - cap }).eq('id', cajas[0].id);
+                    await supa.from('cajas_capital').update({ saldo_actual: r2(parseFloat(cajas[0].saldo_actual) - cap) }).eq('id', cajas[0].id);
 
                     const cliInfo = window.creditoSeleccionadoCobro.clientes || {};
                     const nomCliente = `${cliInfo.nombres || ''} ${cliInfo.apellidos || ''}`.toUpperCase().trim();
@@ -2386,12 +2488,31 @@ document.getElementById('contenedor-multicredito').style.display = 'block';
                 }
             }
 
-            // Recalcular Fecha de Vencimiento (Sistema Delta Alpha)
+            // Guardamos aquí el saldo real con mora para usarlo en BD, WhatsApp y SMS
+            let nuevoSaldoRealCalculado = null;
+
+            // Recalcular saldo_pendiente y Fecha de Vencimiento (Sistema Delta Alpha)
             if (creditoAct) {
                 try {
                     const oldMonto = parseFloat(abonoABorrar.abono_total || 0);
                     const { data: todosPagosActuales } = await supa.from('historial_pagos').select('abono_total').eq('id_credito', creditoAct.id);
                     const pagadoTotalActualizado = todosPagosActuales ? todosPagosActuales.reduce((acc, p) => acc + parseFloat(p.abono_total || 0), 0) : 0;
+
+                    const saldoConMoraCalc = parseFloat(creditoAct.total_pagar || 0) + parseFloat(creditoAct.monto_mora || 0);
+                    const nuevoSaldoBD = Math.max(0, r2(saldoConMoraCalc - pagadoTotalActualizado));
+                    nuevoSaldoRealCalculado = nuevoSaldoBD;
+
+                    const updateCred = { saldo_pendiente: nuevoSaldoBD };
+                    if (creditoAct.estado === 'finalizado' && nuevoSaldoBD > 0) {
+                        updateCred.estado = 'activo';
+                    }
+                    await supa.from('creditos').update(updateCred).eq('id', creditoAct.id);
+
+                    if (window.creditoSeleccionadoCobro) {
+                        window.creditoSeleccionadoCobro.saldoRealConMora = nuevoSaldoBD;
+                        window.creditoSeleccionadoCobro.saldo_pendiente = nuevoSaldoBD;
+                        if (updateCred.estado) window.creditoSeleccionadoCobro.estado = updateCred.estado;
+                    }
 
                     const totalPagadoAntes = pagadoTotalActualizado + oldMonto;
                     let freq = (creditoAct.frecuencia_pago || '').toUpperCase();
@@ -2422,10 +2543,10 @@ document.getElementById('contenedor-multicredito').style.display = 'block';
                         await supa.from('creditos').update({ fecha_vencimiento_actual: nuevaFechaCalculada }).eq('id', creditoAct.id);
                         if (window.creditoSeleccionadoCobro) window.creditoSeleccionadoCobro.fecha_vencimiento_actual = nuevaFechaCalculada;
                     }
-                } catch (e) { console.error("Error recalculando fecha en eliminación móvil:", e); }
+                } catch (e) { console.error("Error recalculando saldo/fecha en eliminación móvil:", e); }
             }
 
-            if (window.creditoSeleccionadoCobro.estado === 'finalizado') {
+            if (window.creditoSeleccionadoCobro && window.creditoSeleccionadoCobro.estado === 'finalizado') {
                 await supa.from('creditos').update({ estado: 'activo' }).eq('id', window.creditoSeleccionadoCobro.id);
             }
 
@@ -2456,7 +2577,13 @@ document.getElementById('contenedor-multicredito').style.display = 'block';
                 const fechaHoraTxt = `${dias[ahora.getDay()]} ${String(ahora.getDate()).padStart(2, '0')}/${meses[ahora.getMonth()]}/${ahora.getFullYear()} | ${String(h).padStart(2, '0')}:${m} ${ampm}`;
 
                 const montoReversado = parseFloat(abonoABorrar.abono_total || 0);
-                const nuevoSaldoFinal = parseFloat(window.creditoSeleccionadoCobro.saldoNeto) + montoReversado;
+                const nuevoSaldoFinal = (nuevoSaldoRealCalculado !== null && !isNaN(nuevoSaldoRealCalculado))
+                    ? nuevoSaldoRealCalculado
+                    : Math.max(0, r2(
+                        (parseFloat(creditoAct.total_pagar || 0) + parseFloat(creditoAct.monto_mora || 0)) -
+                        (abonosClienteActual || []).filter(a => a.id != idNum).reduce((acc, p) => acc + parseFloat(p.abono_total || 0), 0)
+                    ));
+
                 const cuotasTotales = parseInt(creditoAct.num_cuotas) || 1;
                 let cuotasPendientes = Math.ceil(nuevoSaldoFinal / (parseFloat(creditoAct.valor_cuota) || 1));
                 if (cuotasPendientes > cuotasTotales) cuotasPendientes = cuotasTotales;
@@ -2520,6 +2647,8 @@ document.getElementById('contenedor-multicredito').style.display = 'block';
     // 📲 ENVÍO DE ESTADO DE CUENTA (WHATSAPP EJECUTIVO / SMS / AMBOS - MÓVIL)
     // =========================================================================
     async function enviarResumenSMS() {
+        const r2 = (v) => Math.round((parseFloat(v) || 0) * 100) / 100;
+
         if (!window.creditoSeleccionadoCobro) {
             alert("⚠️ Selecciona un cliente primero.");
             return;
@@ -2560,7 +2689,7 @@ document.getElementById('contenedor-multicredito').style.display = 'block';
             if (cobrar) {
                 const { data: cajaData } = await supa.from('cajas_capital').select('id, saldo_actual').eq('tipo', 'efectivo').limit(1);
                 if (cajaData && cajaData.length > 0) {
-                    await supa.from('cajas_capital').update({ saldo_actual: parseFloat(cajaData[0].saldo_actual) + 1.00 }).eq('id', cajaData[0].id);
+                    await supa.from('cajas_capital').update({ saldo_actual: r2(parseFloat(cajaData[0].saldo_actual) + 1.00) }).eq('id', cajaData[0].id);
                     await supa.from('historial_capital').insert([{
                         caja_id: cajaData[0].id,
                         monto: 1.00,
@@ -2608,27 +2737,38 @@ document.getElementById('contenedor-multicredito').style.display = 'block';
                 }
             }
 
-            // 6. Montos y Cuotas
-            const totalPagar = parseFloat(window.creditoSeleccionadoCobro.total_pagar) || 0;
-            const saldo = parseFloat(window.creditoSeleccionadoCobro.saldoNeto) || 0;
-            const cuotaFija = parseFloat(window.creditoSeleccionadoCobro.valor_cuota) || 1;
-            const cuotasTotales = parseInt(window.creditoSeleccionadoCobro.num_cuotas) || 1;
+            // 6. Lectura fresca de crédito y cálculo real con mora
+            const { data: credBD } = await supa
+                .from('creditos')
+                .select('total_pagar, monto_mora, valor_cuota, num_cuotas')
+                .eq('id', window.creditoSeleccionadoCobro.id)
+                .single();
+            const fuenteCred = credBD || window.creditoSeleccionadoCobro;
+
+            const totalPagar = parseFloat(fuenteCred.total_pagar) || 0;
+            const moraAplicada = parseFloat(fuenteCred.monto_mora) || 0;
+            const cuotaFija = parseFloat(fuenteCred.valor_cuota) || 1;
+            const cuotasTotales = parseInt(fuenteCred.num_cuotas) || 1;
+
+            const abonosOrdenados = [...(abonosClienteActual || [])].sort((a, b) => new Date(a.fecha_pago) - new Date(b.fecha_pago));
+            const totalAbonado = abonosOrdenados.reduce((sum, abono) => sum + parseFloat(abono.abono_total || 0), 0);
+
+            const deudaTotalConMora = r2(totalPagar + moraAplicada);
+            const saldo = Math.max(0, r2(deudaTotalConMora - totalAbonado));
 
             let cuotasPendientes = Math.ceil(saldo / cuotaFija);
+            if (cuotasPendientes > cuotasTotales) cuotasPendientes = cuotasTotales;
             if (cuotasPendientes < 0) cuotasPendientes = 0;
 
             // 7. Historial (Últimos 5 pagos — versión compacta SMS + versión ejecutiva WhatsApp)
             let historialSMS = "";
             let historialWA = "";
 
-            if (abonosClienteActual && abonosClienteActual.length > 0) {
-                const abonosOrdenados = [...abonosClienteActual].sort((a, b) => new Date(a.fecha_pago) - new Date(b.fecha_pago));
-                const totalAbonado = abonosOrdenados.reduce((sum, abono) => sum + parseFloat(abono.abono_total || 0), 0);
-                let saldoEnTransito = saldo + totalAbonado;
+            if (abonosOrdenados.length > 0) {
+                let saldoEnTransito = deudaTotalConMora;
 
                 const abonosConSaldo = abonosOrdenados.map(abono => {
-                    saldoEnTransito -= parseFloat(abono.abono_total || 0);
-                    if (saldoEnTransito < 0) saldoEnTransito = 0;
+                    saldoEnTransito = Math.max(0, r2(saldoEnTransito - parseFloat(abono.abono_total || 0)));
                     return { ...abono, saldoRestante: saldoEnTransito };
                 });
 
@@ -2658,11 +2798,13 @@ document.getElementById('contenedor-multicredito').style.display = 'block';
 
             // 8. 📲 Formato Compacto para SMS
             const etiquetaSMS = cobrar ? "[ESTADO DE CTA] val $1.00\n" : "";
-            const msjSMS = `=== SISTEMA ALPHA ===\n${etiquetaSMS}Impreso: ${fechaImpreso}\n\n🆔 Ref: ${refFinalCompleta}\n👤 Cliente: ${nombreCompleto}\n💳 Cédula: ${cli.cedula || 'N/A'}\n📅 Fecha Crédito: ${fechaEmisionCredito}\n\n📊 Total Crédito: $${totalPagar.toFixed(2)}\n💵 Valor Cuota: $${cuotaFija.toFixed(2)}\n📉 Saldo Pendiente: $${saldo.toFixed(2)}\n🔢 N° Cuotas: ${cuotasTotales} (${cuotasPendientes} Pendientes)\n${historialSMS}\n¡Gracias por tu confianza!\n🚫 NO RESPONDER AL MENSAJE.`;
+            const lineaMoraSMS = moraAplicada > 0 ? `\n🚨 Mora Acumulada: $${moraAplicada.toFixed(2)}` : "";
+            const msjSMS = `=== SISTEMA ALPHA ===\n${etiquetaSMS}Impreso: ${fechaImpreso}\n\n🆔 Ref: ${refFinalCompleta}\n👤 Cliente: ${nombreCompleto}\n💳 Cédula: ${cli.cedula || 'N/A'}\n📅 Fecha Crédito: ${fechaEmisionCredito}\n\n📊 Total Crédito: $${totalPagar.toFixed(2)}${lineaMoraSMS}\n💵 Valor Cuota: $${cuotaFija.toFixed(2)}\n📉 Saldo Pendiente: $${saldo.toFixed(2)}\n🔢 N° Cuotas: ${cuotasTotales} (${cuotasPendientes} Pendientes)\n${historialSMS}\n¡Gracias por tu confianza!\n🚫 NO RESPONDER AL MENSAJE.`;
 
             // 9. 💬 Formato Ejecutivo para WhatsApp
             const notaCostoWA = cobrar ? `\n💰 _Servicio de auditoría: $1.00_` : ``;
-            const msjWA = `🏛️ *SISTEMA ALPHA — ESTADO DE CUENTA*${notaCostoWA}\n📅 _Emitido: ${fechaImpreso}_\n━━━━━━━━━━━━━━━━━━━━\n🆔 *Ref:* \`${refFinalCompleta}\`\n👤 *Cliente:* ${nombreCompleto}\n💳 *Cédula:* ${cli.cedula || 'N/A'}\n🗓️ *Fecha Crédito:* ${fechaEmisionCredito}\n\n📊 *RESUMEN FINANCIERO*\n• *Total Crédito:* $${totalPagar.toFixed(2)}\n• *Valor Cuota:* $${cuotaFija.toFixed(2)}\n• *Saldo Pendiente:* *$${saldo.toFixed(2)}*\n• *N° de Cuotas:* ${cuotasTotales} _(${cuotasPendientes} Pendientes)_\n${historialWA}━━━━━━━━━━━━━━━━━━━━\n🙏 ¡Gracias por su puntualidad y confianza!\n\n🚫 _Mensaje automático — Por favor no responder._`;
+            const lineaMoraWA = moraAplicada > 0 ? `\n• *Mora Acumulada:* $${moraAplicada.toFixed(2)}` : ``;
+            const msjWA = `🏛️ *SISTEMA ALPHA — ESTADO DE CUENTA*${notaCostoWA}\n📅 _Emitido: ${fechaImpreso}_\n━━━━━━━━━━━━━━━━━━━━\n🆔 *Ref:* \`${refFinalCompleta}\`\n👤 *Cliente:* ${nombreCompleto}\n💳 *Cédula:* ${cli.cedula || 'N/A'}\n🗓️ *Fecha Crédito:* ${fechaEmisionCredito}\n\n📊 *RESUMEN FINANCIERO*\n• *Total Crédito:* $${totalPagar.toFixed(2)}${lineaMoraWA}\n• *Valor Cuota:* $${cuotaFija.toFixed(2)}\n• *Saldo Pendiente:* *$${saldo.toFixed(2)}*\n• *N° de Cuotas:* ${cuotasTotales} _(${cuotasPendientes} Pendientes)_\n${historialWA}━━━━━━━━━━━━━━━━━━━━\n🙏 ¡Gracias por su puntualidad y confianza!\n\n🚫 _Mensaje automático — Por favor no responder._`;
 
             // 10. 🚀 Despacho unificado por la Central Alpha
             await window.enviarComunicacionAlpha({
@@ -2681,10 +2823,12 @@ document.getElementById('contenedor-multicredito').style.display = 'block';
         }
     }
 
-// =========================================================================
+    // =========================================================================
     // 📄 GENERADOR DE ESTADO DE CUENTA CORPORATIVO PARA MÓVIL (PDF)
     // =========================================================================
     async function generarEstadoCuentaPDF() {
+        const r2 = (v) => Math.round((parseFloat(v) || 0) * 100) / 100;
+
         if (!window.creditoSeleccionadoCobro || !abonosClienteActual) {
             alert("⚠️ Por favor, selecciona un cliente primero.");
             return;
@@ -2755,17 +2899,21 @@ document.getElementById('contenedor-multicredito').style.display = 'block';
             doc.text(`Referencia: ${creText}`, 14, startYDatos + 12); 
             doc.text(`Fecha de Crédito: ${fechaEmisionCredito}`, 14, startYDatos + 18); 
 
-            let totalPagar = parseFloat(window.creditoSeleccionadoCobro.total_pagar).toFixed(2);
-            const cuotaFija = parseFloat(window.creditoSeleccionadoCobro.valor_cuota).toFixed(2);
-            let saldoActual = parseFloat(window.creditoSeleccionadoCobro.saldoNeto).toFixed(2);
-            
+            const totalPagarNum = parseFloat(window.creditoSeleccionadoCobro.total_pagar) || 0;
+            const cuotaFijaNum = parseFloat(window.creditoSeleccionadoCobro.valor_cuota) || 1;
             const moraPDF = parseFloat(window.creditoSeleccionadoCobro.monto_mora) || 0;
-            if(moraPDF > 0) {
-                saldoActual = (parseFloat(saldoActual) + moraPDF).toFixed(2);
-            }
+            const totalPagadoPDF = (abonosClienteActual || []).reduce((sum, a) => sum + parseFloat(a.abono_total || 0), 0);
+
+            const deudaTotalPDF = r2(totalPagarNum + moraPDF);
+            const saldoActualNum = Math.max(0, r2(deudaTotalPDF - totalPagadoPDF));
+
+            const totalPagar = totalPagarNum.toFixed(2);
+            const cuotaFija = cuotaFijaNum.toFixed(2);
+            const saldoActual = saldoActualNum.toFixed(2);
 
             const cuotasTotales = parseInt(window.creditoSeleccionadoCobro.num_cuotas) || 1;
-            let cuotasPendientes = Math.ceil(parseFloat(saldoActual) / parseFloat(cuotaFija));
+            let cuotasPendientes = Math.ceil(saldoActualNum / cuotaFijaNum);
+            if (cuotasPendientes > cuotasTotales) cuotasPendientes = cuotasTotales;
             if (cuotasPendientes < 0) cuotasPendientes = 0;
 
             doc.text(`Total del Crédito: $${totalPagar}`, 120, startYDatos);
@@ -2787,9 +2935,9 @@ document.getElementById('contenedor-multicredito').style.display = 'block';
                 doc.setFont(undefined, 'normal');
             }
 
-            // --- TABLA HISTÓRICA ---
+            // --- TABLA HISTÓRICA REAL (INCLUYE MORA SI EXISTE) ---
             let abonosOrdenados = [...abonosClienteActual].sort((a, b) => new Date(a.fecha_pago) - new Date(b.fecha_pago));
-            let saldoEnTransito = parseFloat(window.creditoSeleccionadoCobro.total_pagar);
+            let saldoEnTransito = deudaTotalPDF;
             const filasTabla = [];
 
             abonosOrdenados.forEach((abono) => {
@@ -2805,10 +2953,9 @@ document.getElementById('contenedor-multicredito').style.display = 'block';
                 const horaExacta = `${String(h).padStart(2,'0')}:${m} ${ampm}`;
                 
                 const fechaTabla = `${diaNombre}. ${diaNum} - ${horaExacta}`;
-                const montoPagado = parseFloat(abono.abono_total);
+                const montoPagado = parseFloat(abono.abono_total || 0);
                 
-                saldoEnTransito = saldoEnTransito - montoPagado;
-                if (saldoEnTransito < 0) saldoEnTransito = 0;
+                saldoEnTransito = Math.max(0, r2(saldoEnTransito - montoPagado));
 
                 filasTabla.push([
                     abono.numero_pago || '-',
