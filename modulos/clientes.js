@@ -5,10 +5,17 @@
 function obtenerSesionClientesAlpha() {
     return window.sesionAlpha || null;
 }
-
 function esCobradorActivoAlpha() {
     const sesion = obtenerSesionClientesAlpha();
     return !!(sesion && sesion.rol === 'cobrador' && sesion.id);
+}
+
+function obtenerCodigoClienteAlpha(cliente) {
+    if (!cliente) return 'CLI-000000';
+    const numeroVisible = (cliente.cobrador_id !== null && cliente.cobrador_id !== undefined && cliente.numero_cliente_ruta)
+        ? cliente.numero_cliente_ruta
+        : cliente.id;
+    return 'CLI-' + String(numeroVisible).padStart(6, '0');
 }
 
 async function obtenerTelefonoComodinClientes() {
@@ -523,7 +530,7 @@ function renderizarLista(clientes) {
     const clientesDeLaPagina = clientes.slice(indiceInicio, indiceFin);
 
     clientesDeLaPagina.forEach(cliente => {
-        const codigoSecuencial = 'CLI-' + String(cliente.id).padStart(6, '0');
+        const codigoSecuencial = obtenerCodigoClienteAlpha(cliente);
         const iniciales = ((cliente.nombres[0] || '') + (cliente.apellidos[0] || '')).toUpperCase();
 
         let colorNivel = '#0369a1';
@@ -768,7 +775,7 @@ function verCliente(id) {
         }
     }
 
-    const codigoSecuencial = 'CLI-' + String(cliente.id).padStart(6, '0');
+   const codigoSecuencial = obtenerCodigoClienteAlpha(cliente);
 
     const cuerpo = document.getElementById('modal-cuerpo-detalles');
     if (cuerpo) {
@@ -904,7 +911,7 @@ function exportarExcelClientes() {
         }
 
         return {
-            "CÓDIGO": 'CLI-' + String(c.id).padStart(6, '0'),
+          "CÓDIGO": obtenerCodigoClienteAlpha(c),
             "NOMBRES": c.nombres.toUpperCase(),
             "APELLIDOS": c.apellidos.toUpperCase(),
             "CÉDULA / RUC": c.cedula,
@@ -1022,7 +1029,7 @@ function generarPdfClientes() {
             <tbody>
                 ${datosAExportar.map((c, index) => `
                     <tr style="background: ${index % 2 === 0 ? '#ffffff' : '#f8fafc'}; border-bottom: 1px solid #e2e8f0;">
-                        <td style="padding: 8px; font-weight: bold; color: #0284c7;">CLI-${String(c.id).padStart(6, '0')}</td>
+                        <td style="padding: 8px; font-weight: bold; color: #0284c7;">${obtenerCodigoClienteAlpha(c)}</td>
                         <td style="padding: 8px; font-weight: 500; color: #1e293b;">${c.nombres.toUpperCase()} ${c.apellidos.toUpperCase()}</td>
                         <td style="padding: 8px; color: #334155;">${c.cedula}</td>
                         <td style="padding: 8px; color: #334155;">${c.whatsapp || 'No registrado'}</td>

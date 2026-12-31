@@ -16,6 +16,20 @@ function esGerenteCreditosAlpha() {
     return Boolean(window.sesionAlpha && window.sesionAlpha.rol === 'gerente');
 }
 
+function obtenerNumeroClienteVisibleAlpha(cliente) {
+    if (!cliente) return '?';
+    return (cliente.cobrador_id !== null && cliente.cobrador_id !== undefined && cliente.numero_cliente_ruta)
+        ? cliente.numero_cliente_ruta
+        : cliente.id;
+}
+
+function obtenerNumeroCreditoVisibleAlpha(credito) {
+    if (!credito) return '?';
+    return (credito.cobrador_id !== null && credito.cobrador_id !== undefined && credito.numero_credito_ruta)
+        ? credito.numero_credito_ruta
+        : credito.id;
+}
+
 function redondearMonedaCredito(val) {
     return Math.round((parseFloat(val) || 0) * 100) / 100;
 }
@@ -561,7 +575,7 @@ async function cargarClientesDropdown() {
         const db = getDbCreditos();
         let consulta = db
             .from('clientes')
-            .select('id, nombres, apellidos')
+        .select('id, cobrador_id, numero_cliente_ruta, nombres, apellidos')
             .order('nombres', { ascending: true });
 
         if (esCobradorCreditosAlpha()) {
@@ -581,7 +595,7 @@ async function cargarClientesDropdown() {
         (clientes || []).forEach(cliente => {
             const option = document.createElement('option');
             option.value = cliente.id;
-            option.textContent = `🆔 ${cliente.id} - ${cliente.nombres} ${cliente.apellidos}`.toUpperCase();
+        option.textContent = `🆔 ${obtenerNumeroClienteVisibleAlpha(cliente)} - ${cliente.nombres} ${cliente.apellidos}`.toUpperCase();
             selectCliente.appendChild(option);
         });
 
@@ -695,7 +709,7 @@ window.cargarHistorialCreditos = async function() {
     let consulta = db
         .from('creditos')
         .select(`
-            id, cliente_id, cobrador_id, monto_capital, total_pagar, monto_mora, tasa_interes,
+           id, numero_credito_ruta, cliente_id, cobrador_id, monto_capital, total_pagar, monto_mora, tasa_interes,
             fecha_emision, frecuencia_pago, valor_cuota, forma_entrega, num_cuotas, estado,
             clientes!inner(nombres, apellidos, cedula, estado)
         `, { count: 'exact' })
@@ -792,7 +806,7 @@ window.cargarHistorialCreditos = async function() {
             <div style="padding: 15px; border-bottom: 2px solid #e2e8f0; background: #fff; margin-bottom: 12px; border-radius: 8px; border-left: 6px solid ${esCongelado ? '#0284c7' : '#10b981'}; box-shadow: 0 2px 4px rgba(0,0,0,0.05);">
 
                 <div style="font-weight: 900; font-size: 13px; color: #1e293b; margin-bottom: 10px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center;">
-                    <span>ID: ${c.id}</span> <span style="color: #cbd5e1;">|</span>
+                  <span>ID: ${obtenerNumeroCreditoVisibleAlpha(c)}</span> <span style="color: #cbd5e1;">|</span>
                     <span>${nombre} ${badgeCongelado}</span> <span style="color: #cbd5e1;">|</span>
                     <span style="color: #0284c7; background: #e0f2fe; padding: 3px 8px; border-radius: 4px; border: 1px solid #bae6fd;">
                         🆔 ${c.codigoOficial}

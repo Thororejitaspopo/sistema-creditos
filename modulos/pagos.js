@@ -29,6 +29,12 @@ function esGerentePagosAlpha() {
     return Boolean(window.sesionAlpha && window.sesionAlpha.rol === 'gerente');
 }
 
+function obtenerNumeroCreditoVisiblePagoAlpha(credito) {
+    if (!credito) return '?';
+    return (credito.cobrador_id !== null && credito.cobrador_id !== undefined && credito.numero_credito_ruta)
+        ? credito.numero_credito_ruta
+        : credito.id;
+}
 function redondearMonedaPago(val) {
     return Math.round((parseFloat(val) || 0) * 100) / 100;
 }
@@ -174,7 +180,7 @@ async function buscarCreditoParaCobro() {
         const db = getDbPagos();
         let consulta = db
             .from('creditos')
-            .select(`id, cobrador_id, monto_capital, total_pagar, monto_mora, valor_cuota, frecuencia_pago, estado, fecha_emision, fecha_vencimiento_actual, cliente_id, num_cuotas, clientes (nombres, apellidos, cedula)`)
+          .select(`id, numero_credito_ruta, cobrador_id, monto_capital, total_pagar, monto_mora, valor_cuota, frecuencia_pago, estado, fecha_emision, fecha_vencimiento_actual, cliente_id, num_cuotas, clientes (nombres, apellidos, cedula)`)
             .in('estado', ['activo', 'congelado']);
 
         if (esCobradorPagosAlpha()) {
@@ -292,7 +298,7 @@ async function buscarCreditoParaCobro() {
                 if (pagadasVisual < 0) pagadasVisual = 0;
 
                 const codigosVisuales = `[${codigoCifrado}][${letraF}][C${valorC}][P${pagadasVisual}]`;
-                const textoOpcion = `CRÉDITO #${c.id} | CRE #${numeroCredito} ${codigosVisuales} | Emitido: ${fechaTxtCorta} | ${infoDinero}${textoMoraExtra}${etiquetaAccion}${alertaCongelado}`;
+            const textoOpcion = `CRÉDITO #${obtenerNumeroCreditoVisiblePagoAlpha(c)} \vert{} CRE #${numeroCredito} ${codigosVisuales} \vert{} Emitido:${fechaTxtCorta} | ${infoDinero}${textoMoraExtra}${etiquetaAccion}${alertaCongelado}`;
                 selectMulti.innerHTML += `<option value="${c.id}">${textoOpcion}</option>`;
             });
 
@@ -328,7 +334,7 @@ async function cargarEstadoCuentaCredito(idCredito) {
     if (!encontrado) {
         const { data: credDirecto } = await db
             .from('creditos')
-            .select(`id, cobrador_id, monto_capital, total_pagar, monto_mora, valor_cuota, frecuencia_pago, estado, fecha_emision, fecha_vencimiento_actual, cliente_id, num_cuotas, clientes (nombres, apellidos, cedula, whatsapp)`)
+        .select(`id, numero_credito_ruta, cobrador_id, monto_capital, total_pagar, monto_mora, valor_cuota, frecuencia_pago, estado, fecha_emision, fecha_vencimiento_actual, cliente_id, num_cuotas, clientes (nombres, apellidos, cedula, whatsapp)`)
             .eq('id', idCredito)
             .maybeSingle();
         if (!credDirecto) return;
@@ -438,7 +444,7 @@ async function cargarEstadoCuentaCredito(idCredito) {
 
     const codigoCifrado = typeof cifrarNumeroCredito === 'function' ? cifrarNumeroCredito(numCre).toUpperCase() : '?';
 
-    document.getElementById('lbl-recaudacion-ref').innerHTML = `REF: ${refFinal} | CRÉDITO #${encontrado.id} | CRE #${numCre} [${codigoCifrado}] &nbsp;&nbsp;|&nbsp;&nbsp; 📅 <span style="background:#fff; padding: 2px 6px; border-radius: 4px; border: 1px dashed #cbd5e1; font-weight: bold; color: #475569; font-size: 10px; display: inline-block; transform: translateY(-1px);">${fechaEmisionStr}</span>`;
+document.getElementById('lbl-recaudacion-ref').innerHTML = `REF: ${refFinal} | CRÉDITO #${obtenerNumeroCreditoVisiblePagoAlpha(fuenteCred)} | CRE #${numCre} [${codigoCifrado}] &nbsp;&nbsp;|&nbsp;&nbsp; 📅 <span style="background:#fff; padding: 2px 6px; border-radius: 4px; border: 1px dashed #cbd5e1; font-weight: bold; color: #475569; font-size: 10px; display: inline-block; transform: translateY(-1px);">${fechaEmisionStr}</span>`;
     document.getElementById('lbl-recaudacion-cliente').innerText = `${cli.nombres} ${cli.apellidos}`.toUpperCase();
     document.getElementById('lbl-recaudacion-cedula').innerText = `Cédula: ${cli.cedula || 'N/A'}`;
 
