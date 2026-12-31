@@ -29,6 +29,22 @@ function esSupervisorCierreAlpha() {
     return Boolean(window.sesionAlpha && window.sesionAlpha.rol === 'supervisor' && window.sesionAlpha.id);
 }
 
+function obtenerNumeroCreditoCierreAlpha(creditoObj, fallbackId) {
+    if (creditoObj && creditoObj.cobrador_id !== null && creditoObj.cobrador_id !== undefined && creditoObj.numero_credito_ruta) {
+        return creditoObj.numero_credito_ruta;
+    }
+    return fallbackId || (creditoObj ? creditoObj.id : 'N/A');
+}
+
+function construirRefClienteCierreAlpha(clienteObj) {
+    if (!clienteObj) return 'REF: --0000';
+    const iN = (clienteObj.nombres || '').trim().charAt(0);
+    const iA = (clienteObj.apellidos || '').trim().charAt(0);
+    const iniciales = (iN || iA) ? `${iN}${iA}` : extraerNombreSeguro(clienteObj).substring(0, 2);
+    const u4 = clienteObj.cedula ? String(clienteObj.cedula).trim().slice(-4) : '0000';
+    return `REF: ${iniciales}-${u4}`.toUpperCase();
+}
+
 function escaparHtmlCierre(txt) {
     return String(txt || '')
         .replace(/&/g, '&amp;')
@@ -441,16 +457,13 @@ window.ejecutarCierreDiario = async function() {
             pagos.forEach(pago => {
                 const fechaFmt = formatearFechaCierreAlpha(pago.fecha_pago, true);
                 const numAbono = pago.numero_pago || pago.id || 'N/A';
-                const idCred = pago.id_credito || 'N/A';
+               const idCred = obtenerNumeroCreditoCierreAlpha(pago.creditos, pago.id_credito);
                 const clienteObj = (pago.creditos && pago.creditos.clientes) ? pago.creditos.clientes : null;
                 const nombreCliente = extraerNombreSeguro(clienteObj).toUpperCase();
 
-                const sufijoCredito = (pago.creditos && pago.creditos[COL_CODIGO_CREDITO]) ? pago.creditos[COL_CODIGO_CREDITO] : '';
+               const sufijoCredito = (pago.creditos && pago.creditos[COL_CODIGO_CREDITO]) ? pago.creditos[COL_CODIGO_CREDITO] : '';
                 const textoSufijo = sufijoCredito ? ` | ${sufijoCredito}` : '';
-
-                const iniciales = nombreCliente.substring(0, 2);
-                const u4 = (clienteObj && clienteObj.cedula) ? clienteObj.cedula.trim().slice(-4) : '0000';
-                const refCli = (clienteObj && clienteObj[COL_REF_CLIENTE]) ? clienteObj[COL_REF_CLIENTE] : `REF: ${iniciales}-${u4}`;
+                const refCli = construirRefClienteCierreAlpha(clienteObj);
 
                 const numLocal = mapNumCreditoLocal[pago.id_credito] || 1;
                 const creCifrado = typeof window.cifrarNumeroCredito === 'function' ? window.cifrarNumeroCredito(numLocal).toUpperCase() : '';
@@ -600,12 +613,10 @@ window.ejecutarCierreDiario = async function() {
                     const fechaFmt = formatearFechaCierreAlpha(credito.fecha_emision, true);
                     const clienteObj = credito.clientes ? credito.clientes : null;
                     const nombreCliente = extraerNombreSeguro(clienteObj).toUpperCase();
-                    const idCred = credito.id || 'N/A';
-                    const sufijoCredito = credito[COL_CODIGO_CREDITO] ? credito[COL_CODIGO_CREDITO] : '';
+                  const idCred = obtenerNumeroCreditoCierreAlpha(credito, credito.id);
+        const sufijoCredito = credito[COL_CODIGO_CREDITO] ? credito[COL_CODIGO_CREDITO] : '';
                     const textoSufijo = sufijoCredito ? ` | ${sufijoCredito}` : '';
-                    const iniciales = nombreCliente.substring(0, 2);
-                    const u4 = (clienteObj && clienteObj.cedula) ? clienteObj.cedula.trim().slice(-4) : '0000';
-                    const refCli = (clienteObj && clienteObj[COL_REF_CLIENTE]) ? clienteObj[COL_REF_CLIENTE] : `REF: ${iniciales}-${u4}`;
+                    const refCli = construirRefClienteCierreAlpha(clienteObj);
 
                     const numLocal = mapNumCreditoLocal[credito.id] || 1;
                     const creCifrado = typeof window.cifrarNumeroCredito === 'function' ? window.cifrarNumeroCredito(numLocal).toUpperCase() : '';
