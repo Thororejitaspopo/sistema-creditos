@@ -1,11 +1,36 @@
 // =========================================================================
-// ⚖️ MÓDULO MAESTRO DE GESTIÓN DE MORA Y CONVENIOS (CENTRAL ALPHA V7)
+// ⚖️ MÓDULO MAESTRO DE GESTIÓN DE MORA Y CONVENIOS (CENTRAL ALPHA V8 — AISLADO)
 // =========================================================================
+
+window.carteraActivaGestionMora = 'gerencia';
+window.mapCobradoresGestionMora = {};
+
+window.cambiarCarteraGestionMora = function(valor) {
+    window.carteraActivaGestionMora = valor || 'gerencia';
+    const selectorBuscador = document.getElementById('buscador-gestion-mora');
+    if (selectorBuscador) selectorBuscador.value = '';
+    if (typeof window.cargarTablaGestionMora === 'function') {
+        window.cargarTablaGestionMora();
+    }
+};
 
 window.cargarTablaGestionMora = async function() {
     const contenedor = document.getElementById('contenedor-tabla-mora');
     const selectorBuscador = document.getElementById('buscador-gestion-mora');
     if (!contenedor) return;
+
+    const rolActual = window.sesionAlpha?.rol || 'gerente';
+    const idUsuarioActual = window.sesionAlpha?.id || null;
+
+    if (rolActual === 'cobrador') {
+        contenedor.innerHTML = `<p style="color:#ef4444; font-weight:bold; text-align:center;">🔒 Acceso restringido: Gestión y Mora es exclusivo de Gerencia y Supervisión.</p>`;
+        return;
+    }
+
+    // Si es supervisor y el filtro estaba en 'gerencia', lo movemos a su equipo
+    if (rolActual === 'supervisor' && (!window.carteraActivaGestionMora || window.carteraActivaGestionMora === 'gerencia' || window.carteraActivaGestionMora === 'todos')) {
+        window.carteraActivaGestionMora = 'rutas';
+    }
 
     // 1. CAPTURAMOS EL CLIENTE ELEGIDO EN EL SELECTOR
     const clienteSeleccionado = selectorBuscador ? selectorBuscador.value : '';
@@ -13,42 +38,161 @@ window.cargarTablaGestionMora = async function() {
     contenedor.innerHTML = '<p style="color:#64748b; font-size:14px; text-align:center;">⏳ Escaneando cartera y calculando saldos reales...</p>';
 
     try {
-        // 🔥 TRAEMOS LOS DATOS: ACTIVOS Y CONGELADOS
-        const { data: creditosActivos, error } = await supabaseClient
-            .from('creditos')
-            .select(`id, monto_capital, total_pagar, monto_mora, saldo_pendiente, fecha_emision, tasa_interes, estado, clientes!inner(id, nombres, apellidos, cedula), historial_pagos(abono_total)`)
-            .in('estado', ['activo', 'congelado'])
-            .order('fecha_emision', { ascending: true });
+        // 1A. MAPA DE COBRADORES (PARA ETIQUETAS Y FILTRO DE 30+ RUTAS)
+        let queryPersonal = supabaseClient
+            .from('personal')
+            .select('id, nombres, apellidos, usuario, rol, supervisor_id, estado')
+            .eq('rol', 'cobrador');
 
-        if (error) throw error;
+        if (rolActual === 'supervisor' && idUsuarioActual) {
+            queryPersonal = queryPersonal.eq('supervisor_id', idUsuarioActual);
+        }
 
-        // 🌟 MAGIA NUEVA: Traemos el historial para calcular el "N° de Crédito del Cliente"
+        const { data: listaCobradores } = await queryPersonal;
+        const cobradoresDisponibles = listaCobradores || [];
+        const idsCobsPermitidos = cobradoresDisponibles.map(p => p.id);
+
+        const mapCobradores = {};
+        cobradoresDisponibles.forEach(p => {
+            const nom = `${p.nombres || ''} ${p.apellidos || ''}`.trim() || p.usuario || `COBRADOR #${p.id}`;
+            mapCobradores[p.id] = nom.toUpperCase();
+        });
+        window.mapCobradoresGestionMora = mapCobradores;
+
+        // 1B. TRAEMOS CRÉDITOS ACTIVOS Y CONGELADOS (RESTRINGIDO SI ES SUPERVISOR)
+        let creditosTodos = [];
+        if (rolActual === 'supervisor' && idsCobsPermitidos.length === 0) {
+            creditosTodos = [];
+        } else {
+            let queryCred = supabaseClient
+                .from('creditos')
+                .select(`id, numero_credito_ruta, cobrador_id, monto_capital, total_pagar, monto_mora, saldo_pendiente, fecha_emision, tasa_interes, estado, clientes!inner(id, nombres, apellidos, cedula), historial_pagos(abono_total)`)
+                .in('estado', ['activo', 'congelado'])
+                .order('fecha_emision', { ascending: true });
+
+            if (rolActual === 'supervisor') {
+                queryCred = queryCred.in('cobrador_id', idsCobsPermitidos);
+            }
+
+            const { data: creditosActivos, error } = await queryCred;
+            if (error) throw error;
+            creditosTodos = creditosActivos || [];
+        }
+
+        // 1C. CONTEOS POR GAVETA PARA EL SELECTOR SUPERIOR
+        let totalGerencia = 0;
+        let totalRutas = 0;
+        const conteoPorCobrador = {};
+
+        creditosTodos.forEach(cre => {
+            const esCob = cre.cobrador_id !== null && cre.cobrador_id !== undefined && cre.cobrador_id !== '';
+            if (esCob) {
+                totalRutas++;
+                conteoPorCobrador[cre.cobrador_id] = (conteoPorCobrador[cre.cobrador_id] || 0) + 1;
+            } else {
+                totalGerencia++;
+            }
+        });
+
+        // 1D. INYECTAMOS EL SELECTOR DE CARTERA ARRIBA DE LA TABLA (SIN TOCAR index.html)
+        let barraCartera = document.getElementById('barra-filtro-cartera-mora');
+        if (!barraCartera) {
+            barraCartera = document.createElement('div');
+            barraCartera.id = 'barra-filtro-cartera-mora';
+            barraCartera.style.cssText = 'display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin-bottom: 14px; padding: 12px 14px; background: #f8fafc; border: 1px solid #cbd5e1; border-left: 5px solid #0f172a; border-radius: 8px;';
+            contenedor.parentNode.insertBefore(barraCartera, contenedor);
+        }
+
+        const cobradoresOrdenados = [...cobradoresDisponibles].sort((a, b) => {
+            const cA = conteoPorCobrador[a.id] || 0;
+            const cB = conteoPorCobrador[b.id] || 0;
+            if (cB !== cA) return cB - cA;
+            return (mapCobradores[a.id] || '').localeCompare(mapCobradores[b.id] || '');
+        });
+
+        const opcionesCobradoresHTML = cobradoresOrdenados.map(p => {
+            const cnt = conteoPorCobrador[p.id] || 0;
+            return `<option value="cob_${p.id}">🏍️ ${mapCobradores[p.id]} (${cnt})</option>`;
+        }).join('');
+
+        let opcionesCarteraHTML = '';
+        if (rolActual === 'gerente') {
+            opcionesCarteraHTML = `
+                <option value="gerencia">👑 Solo Gerencia — Cartera Privada (${totalGerencia})</option>
+                <option value="rutas">🏍️ Solo Rutas de Cobradores (${totalRutas})</option>
+                <option value="todos">🌐 Empresa Completa — Todos (${creditosTodos.length})</option>
+                ${opcionesCobradoresHTML ? `<optgroup label="— Filtrar por Cobrador Específico —">${opcionesCobradoresHTML}</optgroup>` : ''}
+            `;
+        } else {
+            opcionesCarteraHTML = `
+                <option value="rutas">🌐 Todos mis Cobradores Asignados (${totalRutas})</option>
+                ${opcionesCobradoresHTML}
+            `;
+        }
+
+        barraCartera.innerHTML = `
+            <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                <span style="font-size: 12px; font-weight: 900; color: #0f172a; text-transform: uppercase;">📂 Cartera / Gaveta:</span>
+                <select id="filtro-cartera-gestion-mora" onchange="cambiarCarteraGestionMora(this.value)" style="padding: 8px 12px; border: 1px solid #94a3b8; border-radius: 6px; font-size: 13px; font-weight: 800; color: #0f172a; background: #ffffff; cursor: pointer; min-width: 260px;">
+                    ${opcionesCarteraHTML}
+                </select>
+            </div>
+            <div style="font-size: 11px; color: #475569; font-weight: bold;">
+                🔒 Las moras y congelamientos en rutas solo se aplican manualmente desde aquí.
+            </div>
+        `;
+
+        const selectCartera = document.getElementById('filtro-cartera-gestion-mora');
+        if (selectCartera) {
+            const existeValor = Array.from(selectCartera.options).some(o => o.value === window.carteraActivaGestionMora);
+            if (!existeValor) {
+                window.carteraActivaGestionMora = rolActual === 'gerente' ? 'gerencia' : 'rutas';
+            }
+            selectCartera.value = window.carteraActivaGestionMora;
+        }
+
+        // 1E. FILTRAMOS POR LA CARTERA SELECCIONADA
+        const carteraElegida = window.carteraActivaGestionMora;
+        let creditosDeCartera = creditosTodos.filter(cre => {
+            const esCob = cre.cobrador_id !== null && cre.cobrador_id !== undefined && cre.cobrador_id !== '';
+            if (carteraElegida === 'gerencia') return !esCob;
+            if (carteraElegida === 'rutas') return esCob;
+            if (carteraElegida === 'todos') return true;
+            if (carteraElegida.startsWith('cob_')) {
+                const idBuscado = carteraElegida.replace('cob_', '');
+                return esCob && String(cre.cobrador_id) === idBuscado;
+            }
+            return !esCob;
+        });
+
+        // 🌟 HISTORIAL PARA CALCULAR EL "N° DE CRÉDITO DEL CLIENTE" AISLADO POR GAVETA
         const { data: historialTodos } = await supabaseClient
             .from('creditos')
-            .select('id, cliente_id')
+            .select('id, cliente_id, cobrador_id')
             .order('id', { ascending: true });
 
         const mapNumCreditoLocal = {};
         if (historialTodos) {
             const conteoPorCliente = {};
             historialTodos.forEach(c => {
-                conteoPorCliente[c.cliente_id] = (conteoPorCliente[c.cliente_id] || 0) + 1;
-                mapNumCreditoLocal[c.id] = conteoPorCliente[c.cliente_id];
+                const clave = `${c.cobrador_id || 'G'}_${c.cliente_id}`;
+                conteoPorCliente[clave] = (conteoPorCliente[clave] || 0) + 1;
+                mapNumCreditoLocal[c.id] = conteoPorCliente[clave];
             });
         }
 
-        if (!creditosActivos || creditosActivos.length === 0) {
-            contenedor.innerHTML = `<p style="color: #10b981; font-weight: bold; text-align:center;">✨ Toda tu cartera está limpia. No hay créditos pendientes.</p>`;
+        if (creditosDeCartera.length === 0) {
+            contenedor.innerHTML = `<p style="color: #10b981; font-weight: bold; text-align:center; padding: 20px;">✨ Esta cartera está limpia. No hay créditos activos o congelados aquí.</p>`;
             if (selectorBuscador) selectorBuscador.innerHTML = '<option value="">🌍 TODOS LOS CLIENTES ACTIVOS</option>';
             return;
         }
 
-        // 2. LLENAR EL SELECTOR CON LOS CLIENTES (SIN REPETIR)
+        // 2. LLENAR EL SELECTOR CON LOS CLIENTES DE ESTA CARTERA (SIN REPETIR)
         if (selectorBuscador) {
             const mapClientes = new Map();
             const clientesUnicos = [];
 
-            creditosActivos.forEach(cre => {
+            creditosDeCartera.forEach(cre => {
                 const cli = cre.clientes;
                 if (cli && cli.id && !mapClientes.has(cli.id)) {
                     mapClientes.set(cli.id, true);
@@ -65,13 +209,17 @@ window.cargarTablaGestionMora = async function() {
             });
 
             selectorBuscador.innerHTML = opcionesHTML;
-            if (clienteSeleccionado) {
+            if (clienteSeleccionado && mapClientes.has(Number(clienteSeleccionado))) {
                 selectorBuscador.value = clienteSeleccionado;
+            } else if (clienteSeleccionado && Array.from(selectorBuscador.options).some(o => o.value === clienteSeleccionado)) {
+                selectorBuscador.value = clienteSeleccionado;
+            } else {
+                selectorBuscador.value = '';
             }
         }
 
-        // 3. FILTRAMOS LOS RESULTADOS SI ELEGISTE ALGO EN EL SELECTOR
-        let creditosFiltrados = creditosActivos || [];
+        // 3. FILTRAMOS LOS RESULTADOS SI ELEGISTE UN CLIENTE EN EL SELECTOR
+        let creditosFiltrados = creditosDeCartera;
         const valorFiltro = selectorBuscador ? selectorBuscador.value : '';
 
         if (valorFiltro !== '') {
@@ -79,7 +227,7 @@ window.cargarTablaGestionMora = async function() {
         }
 
         if (creditosFiltrados.length === 0) {
-            contenedor.innerHTML = `<p style="color: #ef4444; font-weight: bold; text-align:center;">🔍 Este cliente no tiene créditos pendientes en este momento.</p>`;
+            contenedor.innerHTML = `<p style="color: #ef4444; font-weight: bold; text-align:center;">🔍 Este cliente no tiene créditos pendientes en esta cartera.</p>`;
             return;
         }
 
@@ -87,6 +235,13 @@ window.cargarTablaGestionMora = async function() {
         let filasHTML = creditosFiltrados.map(cre => {
             const cli = cre.clientes || {};
             const nombreCliente = `${cli.nombres} ${cli.apellidos}`.toUpperCase();
+            const esDeCobrador = cre.cobrador_id !== null && cre.cobrador_id !== undefined && cre.cobrador_id !== '';
+            const idVisible = (esDeCobrador && cre.numero_credito_ruta) ? cre.numero_credito_ruta : cre.id;
+            const nombreCob = esDeCobrador ? (mapCobradores[cre.cobrador_id] || `COBRADOR #${cre.cobrador_id}`) : '';
+
+            const badgeDueno = esDeCobrador
+                ? `<span style="background: #fef3c7; color: #92400e; border: 1px solid #fde68a; padding: 2px 6px; border-radius: 4px; font-size: 10px; font-weight: 900; display: inline-block; margin-top: 4px;">🏍️ ${nombreCob}</span>`
+                : `<span style="background: #f1f5f9; color: #334155; border: 1px solid #cbd5e1; padding: 2px 6px; border-radius: 4px; font-size: 10px; font-weight: 800; display: inline-block; margin-top: 4px;">👑 GERENCIA</span>`;
 
             // ==========================================================
             // 🛡️ REFERENCIA BANCARIA Y NÚMERO DE CRÉDITO DEL CLIENTE
@@ -113,15 +268,11 @@ window.cargarTablaGestionMora = async function() {
             // 🔥 MATEMÁTICA PURA Y DURA ALPHA
             const moraExtra = parseFloat(cre.monto_mora) || 0;
             const prestamoOriginal = parseFloat(cre.total_pagar) || 0;
-
-            // 1. Total a Pagar Real: Préstamo original + todas las moras acumuladas
             const deudaTotalReal = prestamoOriginal + moraExtra;
 
-            // 2. Sumamos todo el dinero que el cliente ya abonó
             const pagos = cre.historial_pagos || [];
             const totalAbonado = pagos.reduce((sum, pago) => sum + (parseFloat(pago.abono_total) || 0), 0);
 
-            // 3. Saldo Neto Actual = La deuda real menos lo que ya pagó
             let saldoReal = deudaTotalReal - totalAbonado;
             if (saldoReal < 0) saldoReal = 0;
 
@@ -130,8 +281,9 @@ window.cargarTablaGestionMora = async function() {
             return `
             <tr style="border-bottom: 1px solid #e2e8f0; transition: background 0.2s; ${esCongelado ? 'background: #f8fafc; border-left: 4px solid #0284c7;' : ''}" onmouseover="this.style.background='#f1f5f9'" onmouseout="this.style.background='${esCongelado ? '#f8fafc' : 'transparent'}'">
                 <td style="padding: 12px; font-size: 12px;">
-                    <div style="color: #64748b; font-weight: bold; font-size: 10px; margin-bottom: 4px; letter-spacing: 0.5px;">ID: ${cre.id} | ${refBancaria}</div>
+                    <div style="color: #64748b; font-weight: bold; font-size: 10px; margin-bottom: 4px; letter-spacing: 0.5px;">ID: ${idVisible} | ${refBancaria}</div>
                     <span style="background: #e0f2fe; color: #0369a1; padding: 3px 6px; border-radius: 4px; font-weight: bold;">${etiquetaCRE}</span>
+                    <div>${badgeDueno}</div>
                 </td>
                 <td style="padding: 12px; font-weight: bold; font-size: 13px;">${nombreCliente} ${badgeCongelado}</td>
                 <td style="padding: 12px; font-size: 12px; color: #475569;">${fechaTxt}</td>
@@ -151,7 +303,7 @@ window.cargarTablaGestionMora = async function() {
         <table style="width: 100%; border-collapse: collapse; min-width: 800px;">
             <thead>
                 <tr style="background: #f1f5f9; text-align: left; border-bottom: 2px solid #cbd5e1;">
-                    <th style="padding: 12px; font-size: 12px;">N° CRÉDITO</th>
+                    <th style="padding: 12px; font-size: 12px;">N° CRÉDITO / CARTERA</th>
                     <th style="padding: 12px; font-size: 12px;">CLIENTE</th>
                     <th style="padding: 12px; font-size: 12px;">EMISIÓN</th>
                     <th style="padding: 12px; font-size: 12px; text-align: center;">CAPITAL INTACTO</th>
@@ -169,26 +321,50 @@ window.cargarTablaGestionMora = async function() {
 };
 
 // =========================================================================
-// ⚙️ PANEL VISUAL DE SANCIONES (BLINDADO CON TASA ORIGINAL DESDE SUPABASE)
+// ⚙️ PANEL VISUAL DE SANCIONES (BLINDADO CON TASA ORIGINAL + DUEÑO DE RUTA)
 // =========================================================================
 window.abrirPanelSancion = async function(idCredito, nombreCliente, capital, total, saldo, tasaOriginal, estadoActual, etiquetaCRE, refBancaria) {
+    if (window.sesionAlpha && window.sesionAlpha.rol === 'cobrador') {
+        alert('🔒 Acceso restringido: solo Gerencia puede gestionar moras o convenios.');
+        return;
+    }
+
     const capitalNum = parseFloat(capital) || 1;
     const saldoNum = parseFloat(saldo) || 0;
     let interesPorcentaje = parseFloat(tasaOriginal) || 20;
+    let idVisibleModal = idCredito;
+    let badgeCarteraModal = `<div style="margin-top: 8px; display: inline-block; background: rgba(255,255,255,0.12); color: #e2e8f0; padding: 3px 10px; border-radius: 20px; font-size: 10px; font-weight: 800;">👑 CARTERA PRIVADA GERENCIA</div>`;
 
-    // 🛡️ BLINDAJE: Consultamos siempre la tasa real del contrato directo en Supabase
+    // 🛡️ BLINDAJE: Consultamos tasa real + dueño del crédito directo en Supabase
     try {
         const { data: credReal } = await supabaseClient
             .from('creditos')
-            .select('tasa_interes')
+            .select('tasa_interes, cobrador_id, numero_credito_ruta')
             .eq('id', idCredito)
             .single();
 
-        if (credReal && credReal.tasa_interes !== null && credReal.tasa_interes !== undefined) {
-            interesPorcentaje = parseFloat(credReal.tasa_interes);
+        if (credReal) {
+            if (credReal.tasa_interes !== null && credReal.tasa_interes !== undefined) {
+                interesPorcentaje = parseFloat(credReal.tasa_interes);
+            }
+            if (credReal.cobrador_id !== null && credReal.cobrador_id !== undefined && credReal.cobrador_id !== '') {
+                idVisibleModal = credReal.numero_credito_ruta || idCredito;
+                let nombreCobModal = window.mapCobradoresGestionMora?.[credReal.cobrador_id] || '';
+                if (!nombreCobModal) {
+                    const { data: cobData } = await supabaseClient
+                        .from('personal')
+                        .select('nombres, apellidos, usuario')
+                        .eq('id', credReal.cobrador_id)
+                        .maybeSingle();
+                    if (cobData) {
+                        nombreCobModal = (`${cobData.nombres || ''} ${cobData.apellidos || ''}`.trim() || cobData.usuario || `COBRADOR #${credReal.cobrador_id}`).toUpperCase();
+                    }
+                }
+                badgeCarteraModal = `<div style="margin-top: 8px; display: inline-block; background: #fef3c7; color: #92400e; padding: 4px 10px; border-radius: 20px; font-size: 11px; font-weight: 900;">🏍️ RUTA: ${nombreCobModal || `COBRADOR #${credReal.cobrador_id}`}</div>`;
+            }
         }
     } catch (err) {
-        console.warn("⚠️ No se pudo verificar tasa_interes en BD, usando respaldo:", err);
+        console.warn("⚠️ No se pudo verificar datos del crédito en BD, usando respaldo:", err);
     }
 
     const esCongelado = estadoActual === 'congelado';
@@ -231,10 +407,11 @@ window.abrirPanelSancion = async function(idCredito, nombreCliente, capital, tot
         <div style="background: white; border-radius: 12px; width: 100%; max-width: 450px; box-shadow: 0 25px 50px -12px rgba(0,0,0,0.5); overflow: hidden;">
             <div style="background: #0f172a; padding: 20px; text-align: center;">
                 <h3 style="margin: 0; color: white; font-size: 18px;">⚖️ Panel de Resolución de Cartera</h3>
-                <p style="margin: 8px 0 2px 0; color: #94a3b8; font-size: 11px; font-weight: bold; letter-spacing: 0.5px;">ID: ${idCredito} | ${refBancaria || 'REF: NO-DATA'}</p>
+                <p style="margin: 8px 0 2px 0; color: #94a3b8; font-size: 11px; font-weight: bold; letter-spacing: 0.5px;">ID: ${idVisibleModal} | ${refBancaria || 'REF: NO-DATA'}</p>
                 <p style="margin: 0 0 5px 0; color: #ca8a04; font-weight: bold; font-size: 16px;">${etiquetaCRE || 'CRE #'}</p>
                 <p style="margin: 5px 0 0 0; color: #f8fafc; font-size: 14px; text-transform: uppercase;">${nombreCliente}</p>
-                ${esCongelado ? '<div style="margin-top: 10px; display: inline-block; background: #e0f2fe; color: #0284c7; padding: 4px 10px; border-radius: 20px; font-size: 11px; font-weight: bold;">🧊 CUENTA CONGELADA Y PROTEGIDA</div>' : ''}
+                ${badgeCarteraModal}
+                ${esCongelado ? '<div style="margin-top: 8px; display: inline-block; background: #e0f2fe; color: #0284c7; padding: 4px 10px; border-radius: 20px; font-size: 11px; font-weight: bold;">🧊 CUENTA CONGELADA Y PROTEGIDA</div>' : ''}
             </div>
             <div style="padding: 20px; background: #f8fafc; border-bottom: 1px solid #e2e8f0;">
                 <div style="display: flex; justify-content: space-between; margin-bottom: 10px;">
@@ -288,7 +465,6 @@ window.aplicarMoraSobreCapital = async function(idCredito, cantidadASumar, saldo
         const nuevaMora = moraAnterior + parseFloat(cantidadASumar);
         const nuevoSaldo = saldoAnterior + parseFloat(cantidadASumar);
 
-        // 🔥 INTERRUPTOR MAESTRO DE FECHAS (CEREBRO ALPHA V6)
         const numeroCuotas = parseInt(credito.num_cuotas) || 1;
         const frecuencia = (credito.frecuencia_pago || '').toLowerCase();
 
@@ -348,7 +524,6 @@ window.aplicarMoraSobreCapital = async function(idCredito, cantidadASumar, saldo
             detalle: `Mora aplicada. Nuevo ciclo extendido por ${diasExtension} días. Próximo vencimiento: ${dia}/${mes}/${año}.`
         });
 
-        // 🪟 VENTANA MODERNA DE 4 BOTONES
         const nombreModal = `${credito.clientes?.nombres || ''} ${credito.clientes?.apellidos || ''}`.trim().toUpperCase();
         const canalElegido = typeof window.elegirCanalComunicacionAlpha === 'function'
             ? await window.elegirCanalComunicacionAlpha({
@@ -434,7 +609,6 @@ window.aplicarMoraSobreSaldo = async function(idCredito, cantidadASumar, saldoAc
             detalle: `Mora aplicada manualmente. Nuevo ciclo extendido por ${diasExtension} días. Próximo vencimiento: ${dia}/${mes}/${año}.`
         });
 
-        // 🪟 VENTANA MODERNA DE 4 BOTONES
         const nombreModal = `${credito.clientes?.nombres || ''} ${credito.clientes?.apellidos || ''}`.trim().toUpperCase();
         const canalElegido = typeof window.elegirCanalComunicacionAlpha === 'function'
             ? await window.elegirCanalComunicacionAlpha({
@@ -524,7 +698,6 @@ window.perdonarMoraEsteMes = async function(idCredito, etiquetaCRE) {
             detalle: `Perdón manual aplicado. Nuevo ciclo extendido por ${textoInteligente} sin recargo. Próximo vencimiento: ${dia}/${mes}/${año}.`
         });
 
-        // 🪟 VENTANA MODERNA DE 4 BOTONES
         const nombreModal = `${credito.clientes?.nombres || ''} ${credito.clientes?.apellidos || ''}`.trim().toUpperCase();
         const canalElegido = typeof window.elegirCanalComunicacionAlpha === 'function'
             ? await window.elegirCanalComunicacionAlpha({
@@ -631,7 +804,6 @@ window.renovarPlazoCredito = async function(idCredito, etiquetaCRE) {
             detalle: `Renovación sobre Saldo Real de $${saldoMatematicoReal.toFixed(2)}. Interés cobrado: $${nuevoInteresGenerado.toFixed(2)}. Nuevo ciclo de ${textoInteligente}. Vence: ${dia}/${mes}/${año}.`
         });
 
-        // 🪟 VENTANA MODERNA DE 4 BOTONES
         const nombreModal = `${credito.clientes?.nombres || ''} ${credito.clientes?.apellidos || ''}`.trim().toUpperCase();
         const canalElegido = typeof window.elegirCanalComunicacionAlpha === 'function'
             ? await window.elegirCanalComunicacionAlpha({
@@ -839,7 +1011,6 @@ window.notificarResolucionManualSMS = async function(clienteObj, etiquetaCRE, ti
         const u4 = (clienteObj.cedula || '').trim().slice(-4);
         const refFinal = `${iN}${iA}-${u4}`.toUpperCase();
 
-        // 🔥 EL SABUESO DE SEGURIDAD (Extrae solo la letra cifrada: CRE #H)
         let creCifradoLimpio = "CRE # ?";
         if (etiquetaCRE) {
             const matchLetra = etiquetaCRE.match(/\[(.*?)\]/);
@@ -953,10 +1124,15 @@ window.notificarResolucionManualSMS = async function(clienteObj, etiquetaCRE, ti
 };
 
 // =========================================================================
-// ⚡ LA BARREDORA AUTOMÁTICA DE MORAS (CON CENTRAL UNIFICADA ALPHA)
+// ⚡ LA BARREDORA AUTOMÁTICA DE MORAS (EXCLUSIVA CARTERA PRIVADA GERENCIA)
 // =========================================================================
 window.ejecutarMorasConClave = async function() {
-    let claveIngresada = prompt("🔒 ACCESO RESTRINGIDO GERENCIAL:\nPor favor, ingrese la clave de autorización para ejecutar los castigos de cartera:");
+    if (window.sesionAlpha && window.sesionAlpha.rol !== 'gerente') {
+        alert("🔒 Acceso denegado: Solo Gerencia puede ejecutar el barrido masivo de moras.");
+        return;
+    }
+
+    let claveIngresada = prompt("🔒 ACCESO RESTRINGIDO GERENCIAL:\nEste barrido analiza SOLO tu CARTERA PRIVADA DE GERENCIA (las rutas de cobradores NO se multan automáticamente).\n\nIngrese la clave de autorización:");
     if (claveIngresada === null) return;
 
     if (claveIngresada !== "Mora") {
@@ -964,23 +1140,26 @@ window.ejecutarMorasConClave = async function() {
         return;
     }
 
-    alert("✅ CLAVE ACEPTADA.\nIniciando el escaneo de cartera. Por favor presione 'Aceptar' y NO cierre esta ventana hasta que termine el proceso.");
+    alert("✅ CLAVE ACEPTADA.\nIniciando el escaneo de tu cartera privada de Gerencia. Presione 'Aceptar' y NO cierre esta ventana hasta que termine.");
 
     try {
+        // 🔒 BLINDAJE: SOLO CRÉDITOS DE GERENCIA (cobrador_id IS NULL)
         const { data: creditos, error: errCreditos } = await supabaseClient
             .from('creditos')
             .select('id, monto_capital, total_pagar, tasa_interes, saldo_pendiente, monto_mora, valor_cuota, fecha_emision, num_cuotas, fecha_vencimiento_actual, estado, clientes_id:cliente_id, clientes(nombres, apellidos, cedula, whatsapp, perfil_cobro), historial_pagos(abono_total)')
-            .eq('estado', 'activo');
+            .eq('estado', 'activo')
+            .is('cobrador_id', null);
 
         if (errCreditos) throw errCreditos;
         if (!creditos || creditos.length === 0) {
-            alert("No hay créditos activos para analizar.");
+            alert("No hay créditos activos en tu cartera privada para analizar.");
             return;
         }
 
         const { data: historialTodos } = await supabaseClient
             .from('creditos')
             .select('id, cliente_id')
+            .is('cobrador_id', null)
             .order('id', { ascending: true });
 
         const mapNumCreditoLocal = {};
@@ -1092,7 +1271,6 @@ window.ejecutarMorasConClave = async function() {
             }
         }
 
-        // 🪟 VENTANA MODERNA DE 4 BOTONES PARA EL ENVÍO MASIVO
         if (listaParaSMS.length > 0) {
             const canalBatch = typeof window.elegirCanalComunicacionAlpha === 'function'
                 ? await window.elegirCanalComunicacionAlpha({
@@ -1112,7 +1290,7 @@ window.ejecutarMorasConClave = async function() {
             }
         }
 
-        alert(`🚀 ¡PROCESO COMPLETADO CON ÉXITO!\n\n- Se aplicó mora a: ${castigosAplicados} clientes.\n- Se enviaron ${mensajesEnviados} notificaciones.\n- Se mantuvieron en Alertas a ${perfilesSocialesOmitidos} clientes con perfil SOCIAL para su revisión manual.\n\nEl panel se actualizará ahora.`);
+        alert(`🚀 ¡PROCESO COMPLETADO CON ÉXITO (CARTERA PRIVADA GERENCIA)!\n\n- Se aplicó mora a: ${castigosAplicados} clientes.\n- Se enviaron ${mensajesEnviados} notificaciones.\n- Se mantuvieron en Alertas a ${perfilesSocialesOmitidos} clientes con perfil SOCIAL para su revisión manual.\n\nEl panel se actualizará ahora.`);
 
         if (typeof window.despertarRobotDashboard === 'function') window.despertarRobotDashboard();
 
@@ -1272,7 +1450,6 @@ window.enviarAvisoGraciaSMS = async function(idCredito, nombreCliente, saldoActu
             return;
         }
 
-        // 🔥 MISMA FÓRMULA EXACTA DEL DASHBOARD (SIN DESFASE DE ZONA HORARIA)
         const hoyParaSMS = new Date();
         const hoyLimpiado = new Date(hoyParaSMS.getFullYear(), hoyParaSMS.getMonth(), hoyParaSMS.getDate());
 
@@ -1319,7 +1496,6 @@ window.enviarAvisoGraciaSMS = async function(idCredito, nombreCliente, saldoActu
 
         const saldoFormateado = parseFloat(saldoActual || 0).toFixed(2);
 
-        // 🪟 VENTANA MODERNA DE 4 BOTONES (Reemplaza al confirm viejo)
         const canalElegido = typeof window.elegirCanalComunicacionAlpha === 'function'
             ? await window.elegirCanalComunicacionAlpha({
                 titulo: 'Enviar Aviso de Periodo de Gracia',
@@ -1353,10 +1529,8 @@ window.enviarAvisoGraciaSMS = async function(idCredito, nombreCliente, saldoActu
             cifradoFinal = ` | CRE #${matchCod[1]}`;
         }
 
-        // 📲 Formato Compacto para SMS
         const msjAvisoSMS = `=== SISTEMA ALPHA (Aviso) ===\n${fechaHoraTxt}\n\n🆔 Ref: ${refLimpia}${cifradoFinal}\n👤 Cliente: ${nombreCliente}\n\nHola, este es un recordatorio automático. Le informamos que su crédito por el saldo de $${saldoFormateado}, emitido el pasado ${fechaEmisionTxt}, ha superado su fecha límite de pago hace ${diasVencidos} días.\n\n🛡️ Estado actual: PERIODO DE GRACIA.\n\nPara evitar que el sistema le aplique multas y recargos financieros, le invitamos a regularizar su cuenta. ¡Agradecemos su puntualidad!\n\n🚫 NO RESPONDER A ESTE MENSAJE AUTOMÁTICO.`;
 
-        // 💬 Formato Ejecutivo para WhatsApp
         const msjAvisoWA = `🏛️ *SISTEMA ALPHA — RECORDATORIO DE PAGO*\n📅 _${fechaHoraTxt}_\n━━━━━━━━━━━━━━━━━━━━\n🆔 *Ref:* \`${refLimpia}${cifradoFinal}\`\n👤 *Cliente:* ${nombreCliente}\n\n⏳ *AVISO DE PERIODO DE GRACIA*\nEstimado cliente, le recordamos de manera preventiva que su crédito emitido el *${fechaEmisionTxt}* presenta un retraso de *${diasVencidos} día(s)*:\n\n💰 *Saldo Pendiente:* *$${saldoFormateado}*\n🛡️ *Estado Actual:* *PERIODO DE GRACIA*\n\n✨ _Le invitamos a regularizar su cuenta cuanto antes para evitar que el sistema aplique multas y recargos financieros._\n━━━━━━━━━━━━━━━━━━━━\n🙏 ¡Agradecemos su puntualidad y confianza!\n🚫 _Mensaje automático — Por favor no responder._`;
 
         if (typeof window.enviarComunicacionAlpha === 'function') {
