@@ -516,6 +516,31 @@ function renderizarPanelSesionLateral(sesion) {
 }
 
 // =========================================================================
+// 🔍 BUSCADORES RELÁMPAGO PARA RUTA Y ALERTAS DEL COBRADOR
+// =========================================================================
+window.filtrarRutaCobradorAlpha = function() {
+    const input = document.getElementById('buscador-ruta-cobrador');
+    if (!input) return;
+    const limpiar = (txt) => txt.toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    const texto = limpiar(input.value.trim());
+    document.querySelectorAll('.tarjeta-ruta-cobrador-alpha').forEach(card => {
+        const nom = limpiar(card.getAttribute('data-nombre') || '');
+        card.style.display = nom.includes(texto) ? 'block' : 'none';
+    });
+};
+
+window.filtrarAlertasCobradorAlpha = function() {
+    const input = document.getElementById('buscador-alertas-cobrador');
+    if (!input) return;
+    const limpiar = (txt) => txt.toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    const texto = limpiar(input.value.trim());
+    document.querySelectorAll('.tarjeta-alerta-cobrador-alpha').forEach(card => {
+        const nom = limpiar(card.getAttribute('data-nombre') || '');
+        card.style.display = nom.includes(texto) ? 'block' : 'none';
+    });
+};
+
+// =========================================================================
 // 📊 DASHBOARD 100% AISLADO PARA COBRADOR Y SUPERVISOR (CERO DATOS DEL GERENTE)
 // =========================================================================
 async function cargarDashboardAisladoPorRol(sesion) {
@@ -534,17 +559,20 @@ async function cargarDashboardAisladoPorRol(sesion) {
 
     cont.innerHTML = `<div style="text-align: center; padding: 40px; color: #64748b; font-weight: bold;">⏳ Cargando tu panel personal...</div>`;
 
-    const fechaHoyTexto = formatearFechaAuthAlpha(new Date(), false);
-    const fechaHoyISO = new Date().toLocaleDateString('en-CA'); // YYYY-MM-DD local
+    const fechaHoy = new Date();
+    const hoyCero = new Date(fechaHoy.getFullYear(), fechaHoy.getMonth(), fechaHoy.getDate());
+    const fechaHoyTexto = formatearFechaAuthAlpha(fechaHoy, false);
+    const fechaHoyISO = fechaHoy.toLocaleDateString('en-CA'); // YYYY-MM-DD local
     const db = getDbAuth();
 
     try {
         if (sesion.rol === 'cobrador') {
-            const [resPerfil, resCajaHist, resCli, resCred, resPagos] = await Promise.all([
+            const [resPerfil, resCajaHist, resCli, resHistCred, resCred, resPagos] = await Promise.all([
                 db.from('personal').select('saldo_caja, saldo_interes').eq('id', sesion.id).maybeSingle(),
                 db.from('historial_caja_cobradores').select('*').eq('cobrador_id', sesion.id).order('created_at', { ascending: false }).limit(15),
-                db.from('clientes').select('id, nombres, apellidos, cedula, sector').eq('cobrador_id', sesion.id),
-                db.from('creditos').select('*').eq('cobrador_id', sesion.id).in('estado', ['activo', 'congelado']),
+                db.from('clientes').select('id, nombres, apellidos, cedula, sector, perfil_cobro').eq('cobrador_id', sesion.id),
+                db.from('creditos').select('id, cliente_id').eq('cobrador_id', sesion.id).order('id', { ascending: true }),
+                db.from('creditos').select('*, clientes(nombres, apellidos, cedula, perfil_cobro), historial_pagos(abono_total)').eq('cobrador_id', sesion.id).in('estado', ['activo', 'congelado']),
                 db.from('historial_pagos').select('*').eq('cobrador_id', sesion.id)
             ]);
 
@@ -559,9 +587,321 @@ async function cargarDashboardAisladoPorRol(sesion) {
                 return rawF && new Date(rawF).toLocaleDateString('en-CA') === fechaHoyISO;
             });
 
-            const metaHoy = misCreditos.reduce((s, c) => s + (parseFloat(c.valor_cuota) || 0), 0);
+            // Mapa de CRE # local aislado a la gaveta del cobrador
+            const mapNumCreditoLocal = {};
+            const conteoPorCliente = {};
+            (resHistCred.data || []).forEach(hc => {
+                conteoPorCliente[hc.cliente_id] = (conteoPorCliente[hc.cliente_id] || 0) + 1;
+                mapNumCreditoLocal[hc.id] = conteoPorCliente[hc.cliente_id];
+            });
+
+            const metaHoy = misCreditos.reduce((s, c) => c.estado === 'activo' ? s + (parseFloat(c.valor_cuota) || 0) : s, 0);
             const saldoCartera = misCreditos.reduce((s, c) => s + (parseFloat(c.saldo_pendiente) || 0), 0);
-          const recaudadoHoy = misPagosHoy.reduce((s, p) => s + (parseFloat(p.abono_total ?? p.monto_pagado ?? p.monto ?? p.valor ?? 0) || 0), 0);
+            const recaudadoHoy = misPagosHoy.reduce((s, p) => s + (parseFloat(p.abono_total ?? p.monto_pagado ?? p.monto ?? p.valor ?? 0) || 0), 0);
+
+            const opcionesFechaLarga = { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' };
+            const rutaCobroHoy = [];
+            const alertasVencidasCob = [];
+
+            misCreditos.forEach(c => {
+                const cli = c.clientes || misClientes.find(x => x.id == c.cliente_id) || {};
+                const nombreCompleto = `${cli.nombres || ''} ${cli.apellidos || ''}`.trim().toUpperCase() || `CLIENTE #${c.cliente_id}`;
+
+                const inicialN = cli.nombres ? cli.nombres.charAt(0).toUpperCase() : 'X';
+                const inicialA = cli.apellidos ? cli.apellidos.charAt(0).toUpperCase() : 'X';
+                const ultimos4 = cli.cedula ? String(cli.cedula).slice(-4) : '0000';
+                const refBancaria = `${inicialN}${inicialA}-${ultimos4}`;
+
+                const numLocal = mapNumCreditoLocal[c.id] || 1;
+                const creCifrado = typeof cifrarNumeroCredito === 'function' ? cifrarNumeroCredito(numLocal).toUpperCase() : '';
+                const etiquetaCRE = creCifrado ? `CRE #${numLocal} [${creCifrado}]` : `CRE #${numLocal}`;
+                const idCredVisible = c.numero_credito_ruta || c.id;
+
+                const capitalPrestado = parseFloat(c.monto_capital || 0);
+                const moraActual = parseFloat(c.monto_mora || 0);
+                const deudaTotalReal = parseFloat(c.total_pagar || 0) + moraActual;
+                const pagosCred = c.historial_pagos || [];
+                const totalAbonado = pagosCred.reduce((sum, pago) => sum + (parseFloat(pago.abono_total) || 0), 0);
+
+                let saldoPendiente = deudaTotalReal - totalAbonado;
+                if (saldoPendiente < 0) saldoPendiente = 0;
+
+                const freq = (c.frecuencia_pago || '').toLowerCase();
+                const numeroCuotas = parseInt(c.num_cuotas) || 30;
+                const valorCuota = parseFloat(c.valor_cuota) || 1;
+                const fVencRaw = c.fecha_vencimiento_actual ? String(c.fecha_vencimiento_actual).split('T')[0] : '';
+
+                const fechaEmision = c.fecha_emision ? new Date(c.fecha_emision) : new Date();
+                let emisionTxt = fechaEmision.toLocaleDateString('es-ES', opcionesFechaLarga);
+                emisionTxt = emisionTxt.charAt(0).toUpperCase() + emisionTxt.slice(1);
+
+                // ---------------------------------------------------------
+                // 1. MOTOR DE RUTA DE COBRO (HOY) PARA EL COBRADOR
+                // ---------------------------------------------------------
+                const esDiarioRuta = freq.includes('diario') && c.estado !== 'congelado';
+                if (!esDiarioRuta && parseFloat(c.saldo_pendiente || saldoPendiente) > 0 && fVencRaw) {
+                    const fechaVencRuta = new Date(fVencRaw + 'T00:00:00');
+                    if (fechaVencRuta.getTime() <= hoyCero.getTime()) {
+                        const fechaEmiCero = new Date(fechaEmision.getFullYear(), fechaEmision.getMonth(), fechaEmision.getDate());
+                        const diasDesdeEmision = Math.floor((hoyCero.getTime() - fechaEmiCero.getTime()) / (1000 * 60 * 60 * 24));
+
+                        let cuotasEsperadas = 0;
+                        if (freq.includes('semanal')) cuotasEsperadas = Math.floor(diasDesdeEmision / 7);
+                        else if (freq.includes('quincenal')) cuotasEsperadas = Math.floor(diasDesdeEmision / 15);
+                        else if (freq.includes('mensual')) cuotasEsperadas = Math.floor(diasDesdeEmision / 30);
+                        else cuotasEsperadas = Math.floor(diasDesdeEmision);
+
+                        const cuotasPagadas = Math.floor(totalAbonado / valorCuota);
+                        const yaAlDia = (cuotasPagadas >= cuotasEsperadas && cuotasEsperadas > 0) || (cuotasEsperadas === 0 && totalAbonado >= valorCuota);
+
+                        if (!yaAlDia) {
+                            let etiqueta = (c.frecuencia_pago || 'Semanal').toUpperCase().replace('COBRO ', '').replace(' (LUN A SÁB)', '');
+                            let diasAtraso = 0;
+                            let cuotasAcumuladas = 1;
+
+                            if (fechaVencRuta.getTime() < hoyCero.getTime()) {
+                                diasAtraso = Math.floor((hoyCero.getTime() - fechaVencRuta.getTime()) / (1000 * 60 * 60 * 24));
+                                let cuotasPorTiempo = 1;
+                                if (etiqueta.includes('SEMANAL')) cuotasPorTiempo = Math.floor(diasAtraso / 7) + 1;
+                                else if (etiqueta.includes('QUINCENAL')) cuotasPorTiempo = Math.floor(diasAtraso / 15) + 1;
+                                else if (etiqueta.includes('MENSUAL')) cuotasPorTiempo = Math.floor(diasAtraso / 30) + 1;
+
+                                const totalCuotasCredito = parseInt(c.num_cuotas) || 1;
+                                const cuotasExigibles = Math.min(cuotasPorTiempo, totalCuotasCredito);
+                                const cuotasYaPagadas = Math.floor(totalAbonado / valorCuota);
+                                cuotasAcumuladas = cuotasExigibles - cuotasYaPagadas;
+                                if (cuotasAcumuladas < 1 && saldoPendiente > 0) cuotasAcumuladas = 1;
+                            }
+
+                            let montoSugerido = valorCuota * cuotasAcumuladas;
+                            if (montoSugerido > saldoPendiente) montoSugerido = saldoPendiente;
+
+                            let venceRutaTxt = new Date(fVencRaw + 'T12:00:00').toLocaleDateString('es-ES', opcionesFechaLarga);
+                            venceRutaTxt = venceRutaTxt.charAt(0).toUpperCase() + venceRutaTxt.slice(1);
+
+                            rutaCobroHoy.push({
+                                idCredito: c.id,
+                                idCreditoVisible: idCredVisible,
+                                refBancaria,
+                                etiquetaCRE,
+                                nombre: nombreCompleto,
+                                estado: c.estado,
+                                acuerdo: c.acuerdo_pago || '',
+                                etiqueta,
+                                capital: capitalPrestado,
+                                cuotas: numeroCuotas,
+                                saldo: saldoPendiente,
+                                abonado: totalAbonado,
+                                mora: moraActual,
+                                emisionTxt,
+                                venceTxt: venceRutaTxt,
+                                diasAtraso,
+                                cuotasAcumuladas,
+                                montoSugerido,
+                                esAtrasado: fechaVencRuta.getTime() < hoyCero.getTime()
+                            });
+                        }
+                    }
+                }
+
+                // ---------------------------------------------------------
+                // 2. MOTOR DE ALERTAS DE CARTERA (SOLO LECTURA + COBRAR)
+                // ---------------------------------------------------------
+                if (c.estado === 'activo') {
+                    let multiplicador = 1;
+                    if (freq.includes('semanal')) multiplicador = 7;
+                    else if (freq.includes('quincenal')) multiplicador = 15;
+                    else if (freq.includes('mensual')) multiplicador = 30;
+
+                    const diasTotalesCredito = numeroCuotas * multiplicador;
+                    const fechaVencAbs = new Date(fechaEmision.getFullYear(), fechaEmision.getMonth(), fechaEmision.getDate());
+                    fechaVencAbs.setDate(fechaVencAbs.getDate() + diasTotalesCredito);
+
+                    let fechaVence;
+                    const esDiario = freq.includes('diario') || freq.includes('diaria');
+                    const esMensualUnico = freq.includes('mensual') && numeroCuotas === 1;
+
+                    if (esDiario || esMensualUnico) {
+                        if (fVencRaw) {
+                            const p = fVencRaw.split('-');
+                            fechaVence = new Date(p[0], p[1] - 1, p[2]);
+                        } else {
+                            fechaVence = fechaVencAbs;
+                        }
+                    } else {
+                        fechaVence = fechaVencAbs;
+                        if (fVencRaw) {
+                            const p = fVencRaw.split('-');
+                            const fAct = new Date(p[0], p[1] - 1, p[2]);
+                            if (fAct > fechaVencAbs) fechaVence = fAct;
+                        }
+                    }
+
+                    const venceLimpiado = new Date(fechaVence.getFullYear(), fechaVence.getMonth(), fechaVence.getDate());
+                    const diferenciaDias = Math.round((venceLimpiado.getTime() - hoyCero.getTime()) / (1000 * 3600 * 24));
+
+                    if (diferenciaDias < 0 && saldoPendiente > 0) {
+                        let venceTxt = fechaVence.toLocaleDateString('es-ES', opcionesFechaLarga);
+                        venceTxt = venceTxt.charAt(0).toUpperCase() + venceTxt.slice(1);
+
+                        alertasVencidasCob.push({
+                            idCredito: c.id,
+                            idCreditoVisible: idCredVisible,
+                            refBancaria,
+                            etiquetaCRE,
+                            nombre: nombreCompleto,
+                            capital: capitalPrestado,
+                            cuotas: numeroCuotas,
+                            frecuenciaTxt: c.frecuencia_pago ? c.frecuencia_pago.replace(/Cobro/i, '').trim() : 'Diario',
+                            saldo: saldoPendiente,
+                            abonado: totalAbonado,
+                            mora: moraActual,
+                            emisionTxt,
+                            venceTxt,
+                            diasAtraso: Math.abs(diferenciaDias)
+                        });
+                    }
+                }
+            });
+
+            rutaCobroHoy.sort((a, b) => a.nombre.localeCompare(b.nombre));
+            alertasVencidasCob.sort((a, b) => b.diasAtraso - a.diasAtraso);
+
+            const htmlRutaCobHoy = rutaCobroHoy.length === 0
+                ? `<div style="text-align: center; color: #94a3b8; padding: 28px 10px; font-size: 13px;">
+                        <span style="font-size: 32px; display: block; margin-bottom: 8px;">☕</span>
+                        <b>Ruta Especial Libre.</b><br>No tienes cobros semanales, quincenales ni mensuales pendientes hoy.
+                   </div>`
+                : rutaCobroHoy.map(r => {
+                    let colorBorde = '#10b981';
+                    let colorFondo = '#f0fdf4';
+                    let etiquetaMostrar = r.etiqueta;
+                    let textoCuota = formatearMonedaAuth(r.montoSugerido);
+                    let alertaAtraso = '';
+                    let textoAcumulado = '';
+
+                    if (r.esAtrasado) {
+                        colorBorde = '#ef4444';
+                        colorFondo = '#fff1f2';
+                        alertaAtraso = `<span style="color: #ef4444; background: #fee2e2; padding: 1px 5px; border-radius: 3px; font-size: 9px; font-weight: bold;">⚠️ Atraso: ${r.diasAtraso} días</span>`;
+                        if (r.cuotasAcumuladas > 1) {
+                            textoAcumulado = `<span style="color: #ef4444; font-size: 10px; display: block; font-weight: bold; margin-top: 2px;">(Debe ${r.cuotasAcumuladas} cuotas juntas)</span>`;
+                            textoCuota = `<span style="color: #ef4444;">${formatearMonedaAuth(r.montoSugerido)}</span>`;
+                        }
+                    }
+
+                    if (r.estado === 'congelado') {
+                        etiquetaMostrar = '❄️ ACUERDO: ' + (r.acuerdo ? r.acuerdo.substring(0, 22) + '...' : 'Trato Especial');
+                        colorBorde = '#3b82f6';
+                        colorFondo = '#eff6ff';
+                        textoCuota = `Saldo: ${formatearMonedaAuth(r.saldo)}`;
+                        textoAcumulado = '';
+                    } else if (r.etiqueta.includes('MENSUAL') && r.cuotas === 1) {
+                        textoCuota = formatearMonedaAuth(r.saldo);
+                    }
+
+                    return `
+                        <div class="tarjeta-ruta-cobrador-alpha" data-nombre="${escaparHtmlAuth(r.nombre)}" style="border: 1px solid ${colorFondo}; background: #ffffff; border-radius: 8px; padding: 12px; margin-bottom: 10px; border-left: 4px solid ${colorBorde}; box-shadow: 0 1px 3px rgba(0,0,0,0.06);">
+                            <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; margin-bottom: 8px;">
+                                <div>
+                                    <div style="font-weight: 900; font-size: 13px; color: #1e293b;">${escaparHtmlAuth(r.nombre)}</div>
+                                    <div style="font-size: 10px; color: ${colorBorde}; font-weight: bold; margin-top: 3px; display: flex; align-items: center; flex-wrap: wrap; gap: 4px;">
+                                        <span>${escaparHtmlAuth(etiquetaMostrar)}</span> ${alertaAtraso}
+                                    </div>
+                                </div>
+                                <div style="text-align: right;">
+                                    <span style="font-size: 10px; color: #64748b; display: block;">Sugerido:</span>
+                                    <span style="font-weight: 900; font-size: 15px; color: #047857;">${textoCuota}</span>
+                                    ${textoAcumulado}
+                                </div>
+                            </div>
+
+                            <div style="background: #f8fafc; border: 1px dashed #cbd5e1; border-radius: 6px; padding: 10px; margin-bottom: 10px; font-size: 11px; color: #334155;">
+                                <div style="margin-bottom: 8px;">
+                                    <span style="background: #e0f2fe; color: #0284c7; font-weight: bold; padding: 2px 6px; border-radius: 4px; border: 1px solid #bae6fd; font-size: 10px;">
+                                        🆔 REF: ${escaparHtmlAuth(r.refBancaria)} | CRÉDITO #${r.idCreditoVisible} | ${escaparHtmlAuth(r.etiquetaCRE)}
+                                    </span>
+                                </div>
+                                <div style="display: flex; justify-content: space-between; margin-bottom: 6px; border-bottom: 1px solid #e2e8f0; padding-bottom: 6px;">
+                                    <div>
+                                        <span style="color: #64748b; font-size: 9px; display: block;">CAPITAL</span>
+                                        <b>${formatearMonedaAuth(r.capital)}</b> <span style="color:#64748b; font-size:10px;">(${r.cuotas} cuotas)</span>
+                                    </div>
+                                    <div style="text-align: right;">
+                                        <span style="color: #64748b; font-size: 9px; display: block;">SALDO ACTUAL</span>
+                                        <b style="color: #b91c1c;">${formatearMonedaAuth(r.saldo)}</b>
+                                    </div>
+                                </div>
+                                <div style="display: flex; justify-content: space-between; margin-bottom: 6px; font-weight: bold;">
+                                    <span style="color: #16a34a;">✅ Abonado: ${formatearMonedaAuth(r.abonado)}</span>
+                                    <span style="color: #dc2626;">🚨 Mora: ${formatearMonedaAuth(r.mora)}</span>
+                                </div>
+                                <div style="background: #f1f5f9; padding: 5px 8px; border-radius: 4px; font-size: 10px;">
+                                    <div>🗓️ <b>Emitido:</b> ${escaparHtmlAuth(r.emisionTxt)}</div>
+                                    <div>🚩 <b>Vencimiento:</b> <b style="color: #b91c1c;">${escaparHtmlAuth(r.venceTxt)}</b></div>
+                                </div>
+                            </div>
+
+                            <div style="display: flex; justify-content: flex-end;">
+                                <button onclick="irACobrarDesdeRuta('${r.idCredito}')" style="background: ${colorBorde}; color: white; border: none; padding: 6px 14px; border-radius: 6px; font-size: 11px; font-weight: bold; cursor: pointer;">
+                                    💰 Registrar Pago
+                                </button>
+                            </div>
+                        </div>
+                    `;
+                }).join('');
+
+            const htmlAlertasCob = alertasVencidasCob.length === 0
+                ? `<div style="text-align: center; color: #64748b; padding: 28px 10px; font-size: 13px;">
+                        <span style="font-size: 32px; display: block; margin-bottom: 8px;">✅</span>
+                        <b style="color: #10b981;">¡Cartera al día!</b><br>No tienes créditos vencidos en tu ruta.
+                   </div>`
+                : alertasVencidasCob.map(a => `
+                    <div class="tarjeta-alerta-cobrador-alpha" data-nombre="${escaparHtmlAuth(a.nombre)}" style="margin-bottom: 12px; background: white; border: 1px solid #e2e8f0; border-left: 5px solid #ef4444; border-radius: 8px; box-shadow: 0 2px 5px rgba(0,0,0,0.06); overflow: hidden;">
+                        <div style="background: #f8fafc; padding: 10px 12px; border-bottom: 1px solid #e2e8f0; display: flex; justify-content: space-between; align-items: center; gap: 8px;">
+                            <div>
+                                <strong style="color: #0f172a; font-size: 13px; display: block; margin-bottom: 4px;">${escaparHtmlAuth(a.nombre)}</strong>
+                                <span style="background: #e0f2fe; color: #0284c7; padding: 2px 6px; border-radius: 4px; font-size: 10px; font-weight: bold; border: 1px solid #bae6fd;">
+                                    🆔 REF: ${escaparHtmlAuth(a.refBancaria)} | CRÉDITO #${a.idCreditoVisible} | ${escaparHtmlAuth(a.etiquetaCRE)}
+                                </span>
+                            </div>
+                            <span style="background: #fee2e2; color: #991b1b; padding: 4px 8px; border-radius: 20px; font-weight: 900; font-size: 10px; white-space: nowrap;">
+                                VENCIDO HACE ${a.diasAtraso} DÍAS
+                            </span>
+                        </div>
+
+                        <div style="padding: 10px 12px;">
+                            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 10px; background: #f1f5f9; padding: 8px 10px; border-radius: 6px; border: 1px dashed #cbd5e1; font-size: 11px;">
+                                <div>
+                                    <div style="color: #64748b; font-size: 9px; font-weight: bold; text-transform: uppercase;">Capital Prestado</div>
+                                    <div style="color: #0f172a; font-weight: 900; font-size: 12px;">${formatearMonedaAuth(a.capital)} <span style="font-weight: normal; color: #64748b; font-size: 10px;">(${a.cuotas} ${escaparHtmlAuth(a.frecuenciaTxt)})</span></div>
+                                </div>
+                                <div style="text-align: right;">
+                                    <div style="color: #64748b; font-size: 9px; font-weight: bold; text-transform: uppercase;">Saldo Actual</div>
+                                    <div style="color: #ea580c; font-weight: 900; font-size: 13px;">${formatearMonedaAuth(a.saldo)}</div>
+                                </div>
+                                <div style="grid-column: span 2; display: flex; justify-content: space-between; border-top: 1px solid #e2e8f0; padding-top: 5px; font-weight: bold;">
+                                    <span style="color: #16a34a;">✅ Abonado: ${formatearMonedaAuth(a.abonado)}</span>
+                                    <span style="color: #dc2626;">🚨 Mora: ${formatearMonedaAuth(a.mora)}</span>
+                                </div>
+                            </div>
+
+                            <div style="display: flex; justify-content: space-between; align-items: flex-end; gap: 8px;">
+                                <div style="color: #475569; font-size: 10px; line-height: 1.5;">
+                                    <div>📅 Emitido: <b>${escaparHtmlAuth(a.emisionTxt)}</b></div>
+                                    <div>🚩 Vencimiento: <b style="color: #dc2626;">${escaparHtmlAuth(a.venceTxt)}</b></div>
+                                </div>
+                                <button onclick="irACobrarDesdeRuta('${a.idCredito}')" style="background: #059669; color: white; border: none; padding: 6px 14px; border-radius: 6px; font-weight: bold; font-size: 11px; cursor: pointer; white-space: nowrap;">
+                                    💰 COBRAR
+                                </button>
+                            </div>
+                        </div>
+
+                        <div style="background: #f8fafc; padding: 6px 12px; border-top: 1px solid #e2e8f0; font-size: 10px; color: #64748b; font-weight: bold;">
+                            🔒 Moras, multas y acuerdos se gestionan solo en Gerencia
+                        </div>
+                    </div>
+                `).join('');
 
             const filasRuta = misCreditos.length === 0
                 ? `<div style="text-align: center; padding: 30px; color: #64748b; background: #f8fafc; border-radius: 8px; border: 1px dashed #cbd5e1;">
@@ -570,17 +910,26 @@ async function cargarDashboardAisladoPorRol(sesion) {
                             : `🏍️ Tienes <strong>${misClientes.length} cliente(s)</strong> en tu ruta, pero todavía no tienes créditos activos.<br><small>Puedes emitir un crédito nuevo utilizando tu caja disponible.</small>`}
                    </div>`
                 : misCreditos.map(cr => {
-                    const cli = misClientes.find(x => x.id == cr.cliente_id);
+                    const cli = cr.clientes || misClientes.find(x => x.id == cr.cliente_id);
                     const nom = cli ? `${cli.nombres} ${cli.apellidos}` : `Cliente #${cr.cliente_id}`;
+                    const idVisible = cr.numero_credito_ruta || cr.id;
+                    const badgeEstado = cr.estado === 'congelado'
+                        ? `<span style="background: #dbeafe; color: #1d4ed8; padding: 2px 6px; border-radius: 4px; font-size: 10px; font-weight: 800; margin-left: 6px;">❄️ CONGELADO</span>`
+                        : '';
                     return `
-                        <div style="display: flex; justify-content: space-between; align-items: center; padding: 12px 15px; background: #f8fafc; border: 1px solid #e2e8f0; border-left: 4px solid #059669; border-radius: 8px;">
+                        <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; padding: 12px 15px; background: #f8fafc; border: 1px solid #e2e8f0; border-left: 4px solid ${cr.estado === 'congelado' ? '#3b82f6' : '#059669'}; border-radius: 8px;">
                             <div>
-                                <div style="font-weight: 900; color: #0f172a;">👤 ${escaparHtmlAuth(nom)}</div>
-                                <div style="font-size: 12px; color: #64748b;">Crédito #${cr.id} • Cuota: ${formatearMonedaAuth(cr.valor_cuota)}</div>
+                                <div style="font-weight: 900; color: #0f172a;">👤 ${escaparHtmlAuth(nom)} ${badgeEstado}</div>
+                                <div style="font-size: 12px; color: #64748b;">Crédito #${idVisible} • Cuota: ${formatearMonedaAuth(cr.valor_cuota)}</div>
                             </div>
-                            <div style="text-align: right;">
-                                <div style="font-size: 11px; color: #64748b;">Saldo Pendiente</div>
-                                <div style="font-weight: 900; color: #dc2626; font-size: 15px;">${formatearMonedaAuth(cr.saldo_pendiente)}</div>
+                            <div style="display: flex; align-items: center; gap: 12px;">
+                                <div style="text-align: right;">
+                                    <div style="font-size: 11px; color: #64748b;">Saldo Pendiente</div>
+                                    <div style="font-weight: 900; color: #dc2626; font-size: 15px;">${formatearMonedaAuth(cr.saldo_pendiente)}</div>
+                                </div>
+                                <button onclick="irACobrarDesdeRuta('${cr.id}')" style="background: #059669; color: white; border: none; padding: 7px 12px; border-radius: 6px; font-size: 11px; font-weight: bold; cursor: pointer;">
+                                    💰 Cobrar
+                                </button>
                             </div>
                         </div>
                     `;
@@ -685,9 +1034,34 @@ async function cargarDashboardAisladoPorRol(sesion) {
                     </div>
                 </div>
 
+                <!-- 🗺️ RUTA DE COBRO (HOY) Y 🔔 ALERTAS DE CARTERA DEL COBRADOR -->
+                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 18px; margin-bottom: 22px;">
+                    <div style="background: white; border: 1px solid #a7f3d0; border-top: 5px solid #059669; border-radius: 12px; padding: 18px; box-shadow: 0 4px 6px rgba(0,0,0,0.05);">
+                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
+                            <h3 style="margin: 0; color: #047857; font-size: 15px;">🗺️ Mi Ruta de Cobro (Hoy)</h3>
+                            <span style="background: #d1fae5; color: #059669; padding: 4px 10px; border-radius: 12px; font-size: 11px; font-weight: bold;">${rutaCobroHoy.length} Visita(s)</span>
+                        </div>
+                        <input type="text" id="buscador-ruta-cobrador" oninput="filtrarRutaCobradorAlpha()" placeholder="🔍 Buscar cliente en mi ruta..." style="width: 100%; padding: 9px 12px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 12px; margin-bottom: 12px; box-sizing: border-box;">
+                        <div style="max-height: 430px; overflow-y: auto; padding-right: 4px;">
+                            ${htmlRutaCobHoy}
+                        </div>
+                    </div>
+
+                    <div style="background: white; border: 1px solid #fecaca; border-top: 5px solid #ef4444; border-radius: 12px; padding: 18px; box-shadow: 0 4px 6px rgba(0,0,0,0.05);">
+                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
+                            <h3 style="margin: 0; color: #b91c1c; font-size: 15px;">🔔 Alertas de Mi Cartera</h3>
+                            <span style="background: #fee2e2; color: #991b1b; padding: 4px 10px; border-radius: 12px; font-size: 11px; font-weight: bold;">${alertasVencidasCob.length} Vencido(s)</span>
+                        </div>
+                        <input type="text" id="buscador-alertas-cobrador" oninput="filtrarAlertasCobradorAlpha()" placeholder="🔍 Buscar cliente vencido..." style="width: 100%; padding: 9px 12px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 12px; margin-bottom: 12px; box-sizing: border-box;">
+                        <div style="max-height: 430px; overflow-y: auto; padding-right: 4px;">
+                            ${htmlAlertasCob}
+                        </div>
+                    </div>
+                </div>
+
                 <div style="background: white; border: 1px solid #a7f3d0; border-top: 5px solid #059669; border-radius: 12px; padding: 20px; box-shadow: 0 4px 6px rgba(0,0,0,0.05); margin-bottom: 22px;">
                     <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px;">
-                        <h3 style="margin: 0; color: #047857; font-size: 16px;">🗺️ Mi Cartera Activa de Cobro</h3>
+                        <h3 style="margin: 0; color: #047857; font-size: 16px;">📋 Mi Cartera Activa de Cobro</h3>
                         <span style="background: #d1fae5; color: #059669; padding: 4px 12px; border-radius: 12px; font-size: 12px; font-weight: bold;">${misCreditos.length} Crédito(s)</span>
                     </div>
                     <div style="display: flex; flex-direction: column; gap: 10px;">
@@ -739,7 +1113,7 @@ async function cargarDashboardAisladoPorRol(sesion) {
         }
 
         const metaEquipoHoy = creditosEq.reduce((s, c) => s + (parseFloat(c.valor_cuota) || 0), 0);
-       const recaudadoEquipoHoy = pagosEqHoy.reduce((s, p) => s + (parseFloat(p.abono_total ?? p.monto_pagado ?? p.monto ?? p.valor ?? 0) || 0), 0);
+        const recaudadoEquipoHoy = pagosEqHoy.reduce((s, p) => s + (parseFloat(p.abono_total ?? p.monto_pagado ?? p.monto ?? p.valor ?? 0) || 0), 0);
 
         const tarjetasCobs = listaCobs.length === 0
             ? `<div style="text-align: center; padding: 30px; color: #64748b; background: #f8fafc; border-radius: 8px; border: 1px dashed #cbd5e1;">
@@ -750,7 +1124,7 @@ async function cargarDashboardAisladoPorRol(sesion) {
                 const credsCob = creditosEq.filter(cr => cr.cobrador_id == cob.id);
                 const recCob = pagosEqHoy
                     .filter(p => p.cobrador_id == cob.id)
-                   .reduce((s, p) => s + (parseFloat(p.abono_total ?? p.monto_pagado ?? p.monto ?? p.valor ?? 0) || 0), 0);
+                    .reduce((s, p) => s + (parseFloat(p.abono_total ?? p.monto_pagado ?? p.monto ?? p.valor ?? 0) || 0), 0);
                 const metaCob = credsCob.reduce((s, c) => s + (parseFloat(c.valor_cuota) || 0), 0);
 
                 return `

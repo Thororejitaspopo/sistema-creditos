@@ -1,12 +1,9 @@
 /* ==========================================================================
 1. CREDENCIALES CONFIGURADAS DE ACCESO A TU BASE DE DATOS SUPABASE
    ========================================================================== */
-// Guarda la dirección web en la nube donde reside tu base de datos de Supabase
 const SUPABASE_URL = "https://mxsvrxmwxgrgqrcanwwt.supabase.co";
-// Almacena la llave pública de acceso requerida para realizar consultas de forma segura
 const SUPABASE_ANON_KEY = "sb_publishable_0irYiV3D_rlOKayPYXHeIg_kdn5Kb1t";
 
-// Inicialización de la instancia de cliente de Supabase (AHORA GLOBAL)
 window.supabaseClient = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
 // =========================================================================
@@ -16,7 +13,6 @@ async function verificarSeguridad() {
     const { data, error } = await window.supabaseClient.auth.getSession();
 
     if (!data.session) {
-        // Solo redirigir si NO estamos ya en la página de login (evita el bucle infinito)
         if (!window.location.href.includes("index.html")) {
             console.warn("Acceso denegado: Usuario no autenticado.");
             window.location.replace("index.html");
@@ -28,16 +24,11 @@ verificarSeguridad();
 /* ==========================================================================
 2. VARIABLES DE CONTROL DE ESTADO GLOBAL
    ========================================================================== */
-// Memoria local para búsquedas en caliente y carga de garantes
 let listaClientesGlobal = [];
-// Centinela: null es modo Registro, si tiene número es modo Edición
 let idClienteEditando = null;
-// Registra de forma fija la página en la que se encuentra navegando el administrador
 let paginaActual = 1;
-// AJUSTE: He cambiado el límite de 15 a 10 para cumplir con tu requerimiento de 10 por página
 const clientesPorPagina = 10;
 
-// codigo CRE#
 // =========================================================================
 // 🔐 MOTOR CRIPTOGRÁFICO ALPHA: TRADUCTOR DE NÚMEROS A LETRAS
 // =========================================================================
@@ -60,27 +51,14 @@ function cifrarNumeroCredito(numero) {
     return codigoOculto;
 }
 
-// =========================================================================
-// VARIABLE GLOBAL DE CONTROL FINANCIERO
-// DESCRIPCIÓN: Almacena en la memoria del navegador la tasa base del sistema
-//              para mantenerla disponible sin importar en qué pestaña esté.
-// =========================================================================
 let tasaBaseSistema = 20;
-
-// --------------------------------------------------------------------------
-// CONTROL DE HISTORIAL Y AUDITORÍA - MODULO CAPITAL
-// --------------------------------------------------------------------------
-// Registra de forma fija la página del log de auditoría
 let paginaActualHistorial = 1;
-// Límite estricto de 10 movimientos por página indicado por Miguel
 const filasPorPaginaHistorial = 10;
 
 /* ==========================================================================
 3. ARRANCADORES AUTOMÁTICOS AL INICIAR LA HOJA
    ========================================================================== */
-// Detecta cuando el navegador termina de cargar el HTML para encender el sistema
 document.addEventListener('DOMContentLoaded', () => {
-    // Llama inmediatamente a la función que descarga los datos de la nube
     cargarClientes();
 });
 
@@ -89,11 +67,9 @@ document.addEventListener('DOMContentLoaded', () => {
    ========================================================================== */
 function cambiarModulo(idModulo) {
     if (idModulo === 'pagos') window.vinoDesdeRuta = false;
-    // 1. CONTROL DE INTERFAZ: Remueve la clase activa de todos los bloques y botones
     document.querySelectorAll('.modulo-contenido').forEach(mod => mod.classList.remove('active'));
     document.querySelectorAll('.btn-menu').forEach(btn => btn.classList.remove('active'));
 
-    // 2. ACTIVACIÓN VISUAL: Añade la clase activa al div del módulo solicitado
     const moduloDestino = document.getElementById(`mod-${idModulo}`);
     if (moduloDestino) {
         moduloDestino.classList.add('active');
@@ -103,7 +79,6 @@ function cambiarModulo(idModulo) {
         window.event.currentTarget.classList.add('active');
     }
 
-    // 3. DICCIONARIO DE TÍTULOS: Cambia dinámicamente el H1 y Subtítulo
     const titulos = {
         'inicio': ['Bienvenido, Administrator', 'Resumen general del estado de tu negocio.'],
         'consultar': ['Matriz de Consulta Rápida', 'Búsqueda instantánea de clientes y saldos.'],
@@ -126,7 +101,6 @@ function cambiarModulo(idModulo) {
         document.getElementById('subtitulo-panel').innerText = titulos[idModulo][1];
     }
 
-    // 4. LÓGICA DE ACTIVACIÓN ESPECÍFICA POR MÓDULO
     if (idModulo === 'creditos') {
         if (typeof aplicarTasaAlAbrirModulo === 'function') aplicarTasaAlAbrirModulo();
         if (typeof cargarClientesDropdown === 'function') cargarClientesDropdown();
@@ -144,8 +118,37 @@ function cambiarModulo(idModulo) {
 window.cambiarModulo = cambiarModulo;
 
 // =========================================================================
-// 🤖 ROBOT DEL DASHBOARD (EXCLUSIVO CARTERA PRIVADA DE GERENCIA)
+// 🤖 ROBOT DEL DASHBOARD (KPIs PRIVADOS + RADAR DE ALERTAS GERENCIA / RUTAS)
 // =========================================================================
+window.tabAlertasActivoDash = 'gerencia';
+window.cambiarTabAlertasDash = function(modo) {
+    window.tabAlertasActivoDash = modo === 'rutas' ? 'rutas' : 'gerencia';
+    const pGerencia = document.getElementById('panel-alertas-gerencia');
+    const pRutas = document.getElementById('panel-alertas-rutas');
+    const bGerencia = document.getElementById('btn-tab-alertas-gerencia');
+    const bRutas = document.getElementById('btn-tab-alertas-rutas');
+    const wrapFiltroCob = document.getElementById('wrap-filtro-cobrador-rutas');
+    if (!pGerencia || !pRutas) return;
+
+    const esRutas = window.tabAlertasActivoDash === 'rutas';
+    pGerencia.style.display = esRutas ? 'none' : 'block';
+    pRutas.style.display = esRutas ? 'block' : 'none';
+    if (wrapFiltroCob) wrapFiltroCob.style.display = esRutas ? 'block' : 'none';
+
+    if (bGerencia) {
+        bGerencia.style.background = esRutas ? '#f1f5f9' : '#0f172a';
+        bGerencia.style.color = esRutas ? '#475569' : '#ffffff';
+    }
+    if (bRutas) {
+        bRutas.style.background = esRutas ? '#dc2626' : '#fef2f2';
+        bRutas.style.color = esRutas ? '#ffffff' : '#991b1b';
+    }
+
+    if (typeof window.filtrarAlertasDash === 'function') {
+        window.filtrarAlertasDash();
+    }
+};
+
 window.despertarRobotDashboard = async function() {
     if (window.sesionAlpha && window.sesionAlpha.rol === 'cobrador') return;
 
@@ -163,136 +166,144 @@ window.despertarRobotDashboard = async function() {
             if (document.getElementById('dash-caja')) document.getElementById('dash-caja').innerText = `$${capitalTotalGeneral.toFixed(2)}`;
         }
 
-        // 🔒 SOLO HISTORIAL DE CRÉDITOS DE GERENCIA (cobrador_id IS NULL)
+        // Mapa de cobradores para etiquetar y filtrar entre los 30+
+        const { data: listaPersonal } = await supabaseClient.from('personal').select('*');
+        const mapCobradores = {};
+        (listaPersonal || []).forEach(p => {
+            const nom = p.nombre_completo || `${p.nombres || ''} ${p.apellidos || ''}`.trim() || p.nombre || p.usuario || 'COBRADOR';
+            mapCobradores[p.id] = nom.toUpperCase();
+        });
+
+        // Historial para calcular CRE # local por gaveta
         const { data: historialTodos } = await supabaseClient
             .from('creditos')
-            .select('id, cliente_id')
-            .is('cobrador_id', null)
+            .select('id, cliente_id, cobrador_id')
             .order('id', { ascending: true });
 
         const mapNumCreditoLocal = {};
         if (historialTodos) {
             const conteoPorCliente = {};
             historialTodos.forEach(c => {
-                conteoPorCliente[c.cliente_id] = (conteoPorCliente[c.cliente_id] || 0) + 1;
-                mapNumCreditoLocal[c.id] = conteoPorCliente[c.cliente_id];
+                const clave = `${c.cobrador_id || 'G'}_${c.cliente_id}`;
+                conteoPorCliente[clave] = (conteoPorCliente[clave] || 0) + 1;
+                mapNumCreditoLocal[c.id] = conteoPorCliente[clave];
             });
         }
 
-        // 🔒 SOLO CRÉDITOS ACTIVOS/CONGELADOS DE GERENCIA (cobrador_id IS NULL)
-        const { data: creditos } = await supabaseClient
+        // Descargamos créditos activos/congelados y los separamos en dos mundos: Gerencia vs Rutas
+        const { data: todosCreditos } = await supabaseClient
             .from('creditos')
-            .select('id, monto_capital, total_pagar, monto_mora, valor_cuota, total_interes, estado, fecha_emision, num_cuotas, frecuencia_pago, clientes(nombres, apellidos, cedula, perfil_cobro), historial_pagos(abono_total), fecha_vencimiento_actual')
-            .in('estado', ['activo', 'congelado'])
-            .is('cobrador_id', null);
+            .select('id, numero_credito_ruta, cobrador_id, monto_capital, total_pagar, monto_mora, valor_cuota, total_interes, estado, fecha_emision, num_cuotas, frecuencia_pago, clientes(nombres, apellidos, cedula, perfil_cobro), historial_pagos(abono_total), fecha_vencimiento_actual')
+            .in('estado', ['activo', 'congelado']);
 
         let gananciaProyectada = 0;
         let cuentasCongeladas = 0;
         let metaHoy = 0;
         let deudaTotalEsperada = 0;
         let abonoGlobal = 0;
-        let alertasVencimiento = [];
+        let alertasGerencia = [];
+        let alertasRutas = [];
 
-        if (creditos && creditos.length > 0) {
-            creditos.forEach(c => {
+        (todosCreditos || []).forEach(c => {
+            const esDeCobrador = c.cobrador_id !== null && c.cobrador_id !== undefined && c.cobrador_id !== '';
+
+            const capitalPrestado = parseFloat(c.monto_capital || 0);
+            const moraActual = parseFloat(c.monto_mora || 0);
+            const deudaTotalReal = parseFloat(c.total_pagar || 0) + moraActual;
+            const pagos = c.historial_pagos || [];
+            const totalAbonado = pagos.reduce((sum, pago) => sum + (parseFloat(pago.abono_total) || 0), 0);
+
+            let saldoPendiente = deudaTotalReal - totalAbonado;
+            if (saldoPendiente < 0) saldoPendiente = 0;
+
+            // 🔒 KPIs SUPERIORES: SOLO CARTERA PRIVADA DE GERENCIA
+            if (!esDeCobrador) {
                 if (c.estado === 'congelado') cuentasCongeladas++;
                 if (c.estado === 'activo') metaHoy += parseFloat(c.valor_cuota || 0);
                 gananciaProyectada += parseFloat(c.total_interes || 0);
-
-                const capitalPrestado = parseFloat(c.monto_capital || 0);
-                const moraActual = parseFloat(c.monto_mora || 0);
-                const deudaTotalReal = parseFloat(c.total_pagar || 0) + moraActual;
                 deudaTotalEsperada += deudaTotalReal;
-
-                const pagos = c.historial_pagos || [];
-                const totalAbonado = pagos.reduce((sum, pago) => sum + (parseFloat(pago.abono_total) || 0), 0);
                 abonoGlobal += totalAbonado;
+            }
 
-                let saldoPendiente = deudaTotalReal - totalAbonado;
-                if (saldoPendiente < 0) saldoPendiente = 0;
+            if (c.estado === 'activo') {
+                const fechaEmision = c.fecha_emision ? new Date(c.fecha_emision) : new Date();
+                const numeroCuotas = parseInt(c.num_cuotas) || 30;
+                const frecuencia = (c.frecuencia_pago || '').toLowerCase();
 
-                if (c.estado === 'activo') {
-                    const fechaEmision = c.fecha_emision ? new Date(c.fecha_emision) : new Date();
+                let multiplicador = 1;
+                if (frecuencia.includes('semanal')) multiplicador = 7;
+                else if (frecuencia.includes('quincenal')) multiplicador = 15;
+                else if (frecuencia.includes('mensual')) multiplicador = 30;
 
-                    const numeroCuotas = parseInt(c.num_cuotas) || 30;
-                    const frecuencia = (c.frecuencia_pago || '').toLowerCase();
+                const diasTotalesCredito = numeroCuotas * multiplicador;
+                let fechaVencimientoAbsoluto = new Date(fechaEmision.getFullYear(), fechaEmision.getMonth(), fechaEmision.getDate());
+                fechaVencimientoAbsoluto.setDate(fechaVencimientoAbsoluto.getDate() + diasTotalesCredito);
 
-                    let multiplicador = 1; // Por defecto diario
-                    if (frecuencia.includes('semanal')) multiplicador = 7;
-                    else if (frecuencia.includes('quincenal')) multiplicador = 15;
-                    else if (frecuencia.includes('mensual')) multiplicador = 30;
+                let fechaVence;
+                const esDiario = frecuencia.includes('diario') || frecuencia.includes('diaria');
+                const esMensualUnico = frecuencia.includes('mensual') && numeroCuotas === 1;
 
-                    const diasTotalesCredito = numeroCuotas * multiplicador;
-                    let fechaVencimientoAbsoluto = new Date(fechaEmision.getFullYear(), fechaEmision.getMonth(), fechaEmision.getDate());
-                    fechaVencimientoAbsoluto.setDate(fechaVencimientoAbsoluto.getDate() + diasTotalesCredito);
-
-                    let fechaVence;
-                    const esDiario = frecuencia.includes('diario') || frecuencia.includes('diaria');
-                    const esMensualUnico = frecuencia.includes('mensual') && numeroCuotas === 1;
-
-                    if (esDiario || esMensualUnico) {
-                        if (c.fecha_vencimiento_actual) {
-                            const partes = c.fecha_vencimiento_actual.split('-');
-                            fechaVence = new Date(partes[0], partes[1] - 1, partes[2]);
-                        } else {
-                            fechaVence = fechaVencimientoAbsoluto;
-                        }
+                if (esDiario || esMensualUnico) {
+                    if (c.fecha_vencimiento_actual) {
+                        const partes = c.fecha_vencimiento_actual.split('-');
+                        fechaVence = new Date(partes[0], partes[1] - 1, partes[2]);
                     } else {
                         fechaVence = fechaVencimientoAbsoluto;
-                        if (c.fecha_vencimiento_actual) {
-                            const partes = c.fecha_vencimiento_actual.split('-');
-                            const fActual = new Date(partes[0], partes[1] - 1, partes[2]);
-                            if (fActual > fechaVencimientoAbsoluto) {
-                                fechaVence = fActual;
-                            }
-                        }
                     }
+                } else {
+                    fechaVence = fechaVencimientoAbsoluto;
+                    if (c.fecha_vencimiento_actual) {
+                        const partes = c.fecha_vencimiento_actual.split('-');
+                        const fActual = new Date(partes[0], partes[1] - 1, partes[2]);
+                        if (fActual > fechaVencimientoAbsoluto) fechaVence = fActual;
+                    }
+                }
 
-                    const hoyLimpiado = new Date(fechaHoy.getFullYear(), fechaHoy.getMonth(), fechaHoy.getDate());
-                    const venceLimpiado = new Date(fechaVence.getFullYear(), fechaVence.getMonth(), fechaVence.getDate());
+                const hoyLimpiado = new Date(fechaHoy.getFullYear(), fechaHoy.getMonth(), fechaHoy.getDate());
+                const venceLimpiado = new Date(fechaVence.getFullYear(), fechaVence.getMonth(), fechaVence.getDate());
+                const diferenciaDias = Math.round((venceLimpiado.getTime() - hoyLimpiado.getTime()) / (1000 * 3600 * 24));
 
-                    const diferenciaTiempo = venceLimpiado.getTime() - hoyLimpiado.getTime();
-                    const diferenciaDias = Math.round(diferenciaTiempo / (1000 * 3600 * 24));
-
-                    const perfilCliente = c.clientes?.perfil_cobro || 'Normal';
-
+                if (diferenciaDias < 0) {
                     const inicialN = c.clientes?.nombres ? c.clientes.nombres.charAt(0).toUpperCase() : '';
                     const inicialA = c.clientes?.apellidos ? c.clientes.apellidos.charAt(0).toUpperCase() : '';
                     const ultimos4 = c.clientes?.cedula ? c.clientes.cedula.slice(-4) : '0000';
                     const refBancaria = `${inicialN}${inicialA}-${ultimos4}`;
 
                     const numLocal = mapNumCreditoLocal[c.id] || 1;
-                    let creCifrado = typeof cifrarNumeroCredito === 'function' ? cifrarNumeroCredito(numLocal).toUpperCase() : '';
-                    let etiquetaCRE = creCifrado ? `CRE #${numLocal} [${creCifrado}]` : `CRE #${numLocal}`;
+                    const creCifrado = typeof cifrarNumeroCredito === 'function' ? cifrarNumeroCredito(numLocal).toUpperCase() : '';
+                    const etiquetaCRE = creCifrado ? `CRE #${numLocal} [${creCifrado}]` : `CRE #${numLocal}`;
 
                     let emisionTxt = fechaEmision.toLocaleDateString('es-ES', opcionesFecha);
                     emisionTxt = emisionTxt.charAt(0).toUpperCase() + emisionTxt.slice(1);
-
                     let venceTxt = fechaVence.toLocaleDateString('es-ES', opcionesFecha);
                     venceTxt = venceTxt.charAt(0).toUpperCase() + venceTxt.slice(1);
 
-                    if (diferenciaDias < 0) {
-                        alertasVencimiento.push({
-                            idCredito: c.id,
-                            refBancaria: refBancaria,
-                            etiquetaCRE: etiquetaCRE,
-                            nombre: `${c.clientes?.nombres} ${c.clientes?.apellidos}`.toUpperCase(),
-                            capital: capitalPrestado,
-                            cuotas: numeroCuotas,
-                            frecuenciaTxt: c.frecuencia_pago ? c.frecuencia_pago.replace(/Cobro/i, '').trim() : 'Diario',
-                            saldo: saldoPendiente,
-                            abonado: totalAbonado,
-                            mora: moraActual,
-                            emisionTxt: emisionTxt,
-                            venceTxt: venceTxt,
-                            diasAtraso: Math.abs(diferenciaDias),
-                            esHoy: diferenciaDias === 0,
-                            perfil: perfilCliente
-                        });
-                    }
+                    const itemAlerta = {
+                        idCredito: c.id,
+                        idCreditoVisible: (esDeCobrador && c.numero_credito_ruta) ? c.numero_credito_ruta : c.id,
+                        cobradorId: esDeCobrador ? String(c.cobrador_id) : 'gerencia',
+                        nombreCobrador: esDeCobrador ? (mapCobradores[c.cobrador_id] || 'COBRADOR') : null,
+                        refBancaria: refBancaria,
+                        etiquetaCRE: etiquetaCRE,
+                        nombre: `${c.clientes?.nombres || ''} ${c.clientes?.apellidos || ''}`.trim().toUpperCase(),
+                        capital: capitalPrestado,
+                        cuotas: numeroCuotas,
+                        frecuenciaTxt: c.frecuencia_pago ? c.frecuencia_pago.replace(/Cobro/i, '').trim() : 'Diario',
+                        saldo: saldoPendiente,
+                        abonado: totalAbonado,
+                        mora: moraActual,
+                        emisionTxt: emisionTxt,
+                        venceTxt: venceTxt,
+                        diasAtraso: Math.abs(diferenciaDias),
+                        esHoy: diferenciaDias === 0,
+                        perfil: c.clientes?.perfil_cobro || 'Normal'
+                    };
+
+                    if (esDeCobrador) alertasRutas.push(itemAlerta);
+                    else alertasGerencia.push(itemAlerta);
                 }
-            });
-        }
+            }
+        });
 
         const capitalEnLaCalle = Math.max(0, deudaTotalEsperada - abonoGlobal);
 
@@ -302,88 +313,141 @@ window.despertarRobotDashboard = async function() {
         if (document.getElementById('dash-meta-hoy')) document.getElementById('dash-meta-hoy').innerText = `$${metaHoy.toFixed(2)}`;
 
         if (document.getElementById('contador-alertas')) {
-            document.getElementById('contador-alertas').innerText = `${alertasVencimiento.length} Vencido(s)`;
+            document.getElementById('contador-alertas').innerText = alertasRutas.length > 0
+                ? `${alertasGerencia.length} Míos • ${alertasRutas.length} Rutas`
+                : `${alertasGerencia.length} Vencido(s)`;
         }
 
-        alertasVencimiento.sort((a, b) => b.diasAtraso - a.diasAtraso);
+        alertasGerencia.sort((a, b) => b.diasAtraso - a.diasAtraso);
+        alertasRutas.sort((a, b) => b.diasAtraso - a.diasAtraso);
 
-        let htmlAlertas = '';
-        if (alertasVencimiento.length > 0) {
-            htmlAlertas = alertasVencimiento.map(alerta => {
-                const colorBorde = alerta.esHoy ? '#eab308' : '#ef4444';
-                const titulo = alerta.esHoy ? '¡VENCE HOY!' : `VENCIDO HACE ${alerta.diasAtraso} DÍAS`;
-                const badgePerfil = alerta.perfil === 'Social'
-                    ? `<span style="background: #dcfce7; color: #166534; padding: 2px 6px; border-radius: 4px; font-size: 10px; font-weight: bold; border: 1px solid #bbf7d0;">🛡️ SOCIAL (No Multar)</span>`
-                    : `<span style="background: #fee2e2; color: #991b1b; padding: 2px 6px; border-radius: 4px; font-size: 10px; font-weight: bold; border: 1px solid #fecaca;">⚠️ NORMAL (Aplica Mora)</span>`;
+        const construirTarjetaAlerta = (alerta) => {
+            const colorBorde = alerta.esHoy ? '#eab308' : '#ef4444';
+            const titulo = alerta.esHoy ? '¡VENCE HOY!' : `VENCIDO HACE ${alerta.diasAtraso} DÍAS`;
+            const badgePerfil = alerta.perfil === 'Social'
+                ? `<span style="background: #dcfce7; color: #166534; padding: 2px 6px; border-radius: 4px; font-size: 10px; font-weight: bold; border: 1px solid #bbf7d0;">🛡️ SOCIAL (No Multar)</span>`
+                : `<span style="background: #fee2e2; color: #991b1b; padding: 2px 6px; border-radius: 4px; font-size: 10px; font-weight: bold; border: 1px solid #fecaca;">⚠️ NORMAL (Aplica Mora)</span>`;
+            const badgeCobrador = alerta.nombreCobrador
+                ? `<span style="background: #fef3c7; color: #92400e; padding: 2px 6px; border-radius: 4px; font-size: 10px; font-weight: 900; border: 1px solid #fde68a; margin-left: 4px;">🏍️ ${alerta.nombreCobrador}</span>`
+                : '';
 
-                return `
-                <div class="tarjeta-alerta-vencimiento" data-nombre="${alerta.nombre}" style="scroll-snap-align: start; scroll-snap-stop: always; margin-bottom:15px; background: white; border: 1px solid #e2e8f0; border-left: 5px solid ${colorBorde}; border-radius: 8px; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1); overflow: hidden;">
+            return `
+            <div class="tarjeta-alerta-vencimiento" data-nombre="${alerta.nombre}" data-cobrador-id="${alerta.cobradorId}" style="scroll-snap-align: start; scroll-snap-stop: always; margin-bottom:15px; background: white; border: 1px solid #e2e8f0; border-left: 5px solid ${colorBorde}; border-radius: 8px; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1); overflow: hidden;">
+                <div style="background: #f8fafc; padding: 10px 15px; border-bottom: 1px solid #e2e8f0; display: flex; justify-content: space-between; align-items: center;">
+                    <div>
+                        <strong style="color: #0f172a; font-size: 14px; display: block; margin-bottom: 4px;">${alerta.nombre}</strong>
+                        <span style="background: #e0f2fe; color: #0284c7; padding: 2px 6px; border-radius: 4px; font-size: 10px; font-weight: bold; border: 1px solid #bae6fd;">
+                            🆔 REF: ${alerta.refBancaria} | CRÉDITO #${alerta.idCreditoVisible} | ${alerta.etiquetaCRE}
+                        </span>
+                        ${badgeCobrador}
+                    </div>
+                    <div style="text-align: right;">
+                        <span style="background: ${alerta.esHoy ? '#fef08a' : '#fee2e2'}; color: ${alerta.esHoy ? '#854d0e' : '#991b1b'}; padding: 4px 8px; border-radius: 20px; font-weight: 900; font-size: 11px; display: inline-block;">
+                            ${titulo}
+                        </span>
+                    </div>
+                </div>
 
-                    <div style="background: #f8fafc; padding: 10px 15px; border-bottom: 1px solid #e2e8f0; display: flex; justify-content: space-between; align-items: center;">
+                <div style="padding: 12px 15px;">
+                    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 12px; background: #f1f5f9; padding: 10px; border-radius: 6px; border: 1px dashed #cbd5e1;">
                         <div>
-                            <strong style="color: #0f172a; font-size: 14px; display: block; margin-bottom: 4px;">${alerta.nombre}</strong>
-                            <span style="background: #e0f2fe; color: #0284c7; padding: 2px 6px; border-radius: 4px; font-size: 10px; font-weight: bold; border: 1px solid #bae6fd;">
-                                🆔 REF: ${alerta.refBancaria} | CRÉDITO #${alerta.idCredito} | ${alerta.etiquetaCRE}
-                            </span>
+                            <div style="color: #64748b; font-size: 10px; text-transform: uppercase; font-weight: bold;">Capital Prestado</div>
+                            <div style="color: #0f172a; font-weight: 900; font-size: 13px;">$${alerta.capital.toFixed(2)} <span style="font-size:10px; font-weight:normal; color:#64748b;">(${alerta.cuotas} cuotas ${alerta.frecuenciaTxt})</span></div>
                         </div>
                         <div style="text-align: right;">
-                            <span style="background: ${alerta.esHoy ? '#fef08a' : '#fee2e2'}; color: ${alerta.esHoy ? '#854d0e' : '#991b1b'}; padding: 4px 8px; border-radius: 20px; font-weight: 900; font-size: 11px; display: inline-block;">
-                                ${titulo}
-                            </span>
+                            <div style="color: #64748b; font-size: 10px; text-transform: uppercase; font-weight: bold;">Saldo Deuda Actual</div>
+                            <div style="color: #ea580c; font-weight: 900; font-size: 14px;">$${alerta.saldo.toFixed(2)}</div>
+                        </div>
+                        <div style="grid-column: span 2; display: flex; justify-content: space-between; border-top: 1px solid #e2e8f0; padding-top: 6px; margin-top: 2px;">
+                            <span style="color: #16a34a; font-size: 11px; font-weight: bold;">✅ Abonado: $${alerta.abonado.toFixed(2)}</span>
+                            <span style="color: #dc2626; font-size: 11px; font-weight: bold;">🚨 Mora Acumulada: $${alerta.mora.toFixed(2)}</span>
                         </div>
                     </div>
 
-                    <div style="padding: 12px 15px;">
-                        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 12px; background: #f1f5f9; padding: 10px; border-radius: 6px; border: 1px dashed #cbd5e1;">
-                            <div>
-                                <div style="color: #64748b; font-size: 10px; text-transform: uppercase; font-weight: bold;">Capital Prestado</div>
-                                <div style="color: #0f172a; font-weight: 900; font-size: 13px;">$${alerta.capital.toFixed(2)} <span style="font-size:10px; font-weight:normal; color:#64748b;">(${alerta.cuotas} cuotas ${alerta.frecuenciaTxt})</span></div>
+                    <div style="display: flex; justify-content: space-between; align-items: flex-end;">
+                        <div style="color: #475569; font-size: 11px; line-height: 1.6;">
+                            <div style="display: flex; align-items: center; gap: 5px;">
+                                <span style="font-size: 14px;">📅</span>
+                                <span>Emitido: <b style="color: #334155;">${alerta.emisionTxt}</b></span>
                             </div>
-                            <div style="text-align: right;">
-                                <div style="color: #64748b; font-size: 10px; text-transform: uppercase; font-weight: bold;">Saldo Deuda Actual</div>
-                                <div style="color: #ea580c; font-weight: 900; font-size: 14px;">$${alerta.saldo.toFixed(2)}</div>
-                            </div>
-                            <div style="grid-column: span 2; display: flex; justify-content: space-between; border-top: 1px solid #e2e8f0; padding-top: 6px; margin-top: 2px;">
-                                <span style="color: #16a34a; font-size: 11px; font-weight: bold;">✅ Abonado: $${alerta.abonado.toFixed(2)}</span>
-                                <span style="color: #dc2626; font-size: 11px; font-weight: bold;">🚨 Mora Acumulada: $${alerta.mora.toFixed(2)}</span>
+                            <div style="display: flex; align-items: center; gap: 5px; margin-top: 4px;">
+                                <span style="font-size: 14px;">🚩</span>
+                                <span>Vencimiento: <b style="color: #dc2626;">${alerta.venceTxt}</b></span>
                             </div>
                         </div>
 
-                        <div style="display: flex; justify-content: space-between; align-items: flex-end;">
-                            <div style="color: #475569; font-size: 11px; line-height: 1.6;">
-                                <div style="display: flex; align-items: center; gap: 5px;">
-                                    <span style="font-size: 14px;">📅</span>
-                                    <span>Emitido: <b style="color: #334155;">${alerta.emisionTxt}</b></span>
-                                </div>
-                                <div style="display: flex; align-items: center; gap: 5px; margin-top: 4px;">
-                                    <span style="font-size: 14px;">🚩</span>
-                                    <span>Vencimiento: <b style="color: #dc2626;">${alerta.venceTxt}</b></span>
-                                </div>
-                            </div>
-
-                            <button onclick="abrirPanelSancion('${alerta.idCredito}', '${alerta.nombre.replace(/'/g, "\\'")}', ${alerta.capital}, 0, ${alerta.saldo}, 20, 'activo', '${alerta.etiquetaCRE}', 'REF: ${alerta.refBancaria}')" style="background: #0f172a; color: white; border: none; padding: 6px 14px; border-radius: 6px; font-weight: bold; font-size: 11px; cursor: pointer; transition: all 0.2s; box-shadow: 0 2px 4px rgba(0,0,0,0.1);" onmouseover="this.style.background='#1e293b'" onmouseout="this.style.background='#0f172a'">
-                                ⚙️ GESTIONAR
-                            </button>
-                        </div>
-
+                        <button onclick="abrirPanelSancion('${alerta.idCredito}', '${alerta.nombre.replace(/'/g, "\\'")}', ${alerta.capital}, 0, ${alerta.saldo}, 20, 'activo', '${alerta.etiquetaCRE}', 'REF: ${alerta.refBancaria}')" style="background: #0f172a; color: white; border: none; padding: 6px 14px; border-radius: 6px; font-weight: bold; font-size: 11px; cursor: pointer; transition: all 0.2s; box-shadow: 0 2px 4px rgba(0,0,0,0.1);" onmouseover="this.style.background='#1e293b'" onmouseout="this.style.background='#0f172a'">
+                            ⚙️ GESTIONAR
+                        </button>
                     </div>
+                </div>
 
-                    <div style="background: #f8fafc; padding: 8px 15px; border-top: 1px solid #e2e8f0; display: flex; justify-content: space-between; align-items: center;">
-                        <span style="color: #64748b; font-size: 10px; font-weight: bold;">10 días gracia • Regla: Mitad+1</span>
-                        ${badgePerfil}
-                    </div>
-                </div>`;
-            }).join('');
-        } else {
-            htmlAlertas = `
-            <div style="text-align:center; padding:30px 10px;">
-                <div style="font-size: 40px; margin-bottom: 10px;">✅</div>
-                <p style="color:#10b981; font-weight:bold; margin: 0; font-size: 15px;">¡Día despejado, Gerente Miguel!</p>
-                <p style="color:#64748b; font-size: 12px; margin-top: 5px;">No hay créditos que se venzan hoy ni en periodo de gracia.</p>
+                <div style="background: #f8fafc; padding: 8px 15px; border-top: 1px solid #e2e8f0; display: flex; justify-content: space-between; align-items: center;">
+                    <span style="color: #64748b; font-size: 10px; font-weight: bold;">10 días gracia • Regla: Mitad+1</span>
+                    ${badgePerfil}
+                </div>
             </div>`;
+        };
+
+        const htmlGerencia = alertasGerencia.length > 0
+            ? alertasGerencia.map(construirTarjetaAlerta).join('')
+            : `<div style="text-align:center; padding:30px 10px;"><div style="font-size: 40px; margin-bottom: 10px;">✅</div><p style="color:#10b981; font-weight:bold; margin: 0; font-size: 15px;">¡Día despejado, Gerente Miguel!</p><p style="color:#64748b; font-size: 12px; margin-top: 5px;">No hay créditos vencidos en tu cartera privada.</p></div>`;
+
+       // Selector rápido para filtrar entre los 30+ cobradores (fuera del scroll para que no choque con scroll-snap)
+        let selectorCobRutas = '';
+        if (alertasRutas.length > 0) {
+            const conteoCob = {};
+            alertasRutas.forEach(a => {
+                if (!conteoCob[a.cobradorId]) conteoCob[a.cobradorId] = { nombre: a.nombreCobrador, total: 0 };
+                conteoCob[a.cobradorId].total++;
+            });
+            const opcionesCob = Object.entries(conteoCob)
+                .sort((a, b) => b[1].total - a[1].total)
+                .map(([id, info]) => `<option value="${id}">🏍️ ${info.nombre} (${info.total})</option>`)
+                .join('');
+
+            selectorCobRutas = `
+                <div id="wrap-filtro-cobrador-rutas" style="display: none; margin-top: 8px;">
+                    <select id="filtro-cobrador-alertas-rutas" onchange="filtrarAlertasDash()" style="width: 100%; padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 12px; font-weight: 700; color: #0f172a; background: #f8fafc;">
+                        <option value="todos">🌐 Todos los cobradores con vencidos (${alertasRutas.length})</option>
+                        ${opcionesCob}
+                    </select>
+                </div>
+            `;
         }
 
-        if (document.getElementById('dash-lista-vencimientos')) document.getElementById('dash-lista-vencimientos').innerHTML = htmlAlertas;
+        const htmlRutas = alertasRutas.length > 0
+            ? alertasRutas.map(construirTarjetaAlerta).join('')
+            : `<div style="text-align:center; padding:30px 10px;"><div style="font-size: 40px; margin-bottom: 10px;">🏍️</div><p style="color:#10b981; font-weight:bold; margin: 0; font-size: 15px;">Rutas al día</p><p style="color:#64748b; font-size: 12px; margin-top: 5px;">Ningún cobrador tiene créditos vencidos hoy.</p></div>`;
+
+        const listaContenedor = document.getElementById('dash-lista-vencimientos');
+        if (listaContenedor) {
+            let barraExterna = document.getElementById('barra-tabs-alertas-dash');
+            if (!barraExterna) {
+                barraExterna = document.createElement('div');
+                barraExterna.id = 'barra-tabs-alertas-dash';
+                barraExterna.style.marginBottom = '10px';
+                listaContenedor.parentNode.insertBefore(barraExterna, listaContenedor);
+            }
+            barraExterna.innerHTML = `
+                <div style="display: flex; gap: 8px;">
+                    <button id="btn-tab-alertas-gerencia" onclick="cambiarTabAlertasDash('gerencia')" style="flex: 1; padding: 8px 10px; border: none; border-radius: 6px; font-size: 11px; font-weight: 900; cursor: pointer; background: #0f172a; color: #ffffff;">
+                        👑 Mis Alertas (${alertasGerencia.length})
+                    </button>
+                    <button id="btn-tab-alertas-rutas" onclick="cambiarTabAlertasDash('rutas')" style="flex: 1; padding: 8px 10px; border: 1px solid #fecaca; border-radius: 6px; font-size: 11px; font-weight: 900; cursor: pointer; background: #fef2f2; color: #991b1b;">
+                        🏍️ Alertas de Rutas (${alertasRutas.length})
+                    </button>
+                </div>
+                ${selectorCobRutas}
+            `;
+
+            listaContenedor.innerHTML = `
+                <div id="panel-alertas-gerencia">${htmlGerencia}</div>
+                <div id="panel-alertas-rutas" style="display: none;">${htmlRutas}</div>
+            `;
+            window.cambiarTabAlertasDash(window.tabAlertasActivoDash || 'gerencia');
+        }
+
         if (document.getElementById('dash-lista-buenos')) document.getElementById('dash-lista-buenos').innerHTML = '<p style="text-align:center; color:#334155; padding:20px 0; font-size: 13px;">⭐ Analizando historial de pagos...</p>';
 
         // 🌟 AQUÍ SE ENCIENDE LA RUTA DE COBRO DEL DÍA 🌟
@@ -395,19 +459,26 @@ window.despertarRobotDashboard = async function() {
 };
 
 // =========================================================================
-// 🔍 BUSCADOR RELÁMPAGO PARA LAS ALERTAS (EL CEREBRO DEL FILTRO)
+// 🔍 BUSCADOR RELÁMPAGO PARA LAS ALERTAS (COMPATIBLE CON PESTAÑAS Y 30+ COBRADORES)
 // =========================================================================
 window.filtrarAlertasDash = function() {
     const textoInput = document.getElementById('buscador-alertas');
-    if (!textoInput) return;
-
+    const selectCob = document.getElementById('filtro-cobrador-alertas-rutas');
     const limpiar = (txt) => txt.toUpperCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
-    const texto = limpiar(textoInput.value.trim());
-    const tarjetas = document.querySelectorAll('.tarjeta-alerta-vencimiento');
+    const texto = textoInput ? limpiar(textoInput.value.trim()) : '';
+    const cobElegido = selectCob ? selectCob.value : 'todos';
 
-    tarjetas.forEach(tarjeta => {
+    document.querySelectorAll('#panel-alertas-gerencia .tarjeta-alerta-vencimiento').forEach(tarjeta => {
         const nombre = limpiar(tarjeta.getAttribute('data-nombre') || "");
         tarjeta.style.display = nombre.includes(texto) ? 'block' : 'none';
+    });
+
+    document.querySelectorAll('#panel-alertas-rutas .tarjeta-alerta-vencimiento').forEach(tarjeta => {
+        const nombre = limpiar(tarjeta.getAttribute('data-nombre') || "");
+        const cobCard = tarjeta.getAttribute('data-cobrador-id') || '';
+        const coincideNombre = nombre.includes(texto);
+        const coincideCob = (cobElegido === 'todos') || (cobCard === cobElegido);
+        tarjeta.style.display = (coincideNombre && coincideCob) ? 'block' : 'none';
     });
 
     const contenedor = document.getElementById('dash-lista-vencimientos');
@@ -538,7 +609,6 @@ window.cargarRutaCobroDia = async function() {
 
         if (error) throw error;
 
-        // 3. 🔥 LA INTELIGENCIA MATEMÁTICA SEGURA Y RETROACTIVA
         const clientesDeHoy = (creditosActivos || []).filter(credito => {
             const freq = (credito.frecuencia_pago || '').toLowerCase();
             const esDiario = freq.includes('diario') && credito.estado !== 'congelado';
@@ -578,7 +648,6 @@ window.cargarRutaCobroDia = async function() {
             return true;
         });
 
-        // 4. PINTAR LA RUTA
         if (!clientesDeHoy || clientesDeHoy.length === 0) {
             contenedor.innerHTML = `<div style="text-align: center; color: #94a3b8; padding: 30px 10px; font-size: 13px;">
                 <span style="font-size: 35px; display:block; margin-bottom: 10px;">☕</span>
@@ -770,7 +839,6 @@ window.cargarRutaCobroDia = async function() {
 // =========================================================================
 window.irACobrarDesdeRuta = async function(idCredito) {
     window.vinoDesdeRuta = true;
-    // 1. Salto visual a la pestaña de Pagos
     if (typeof mostrarModulo === 'function') {
         mostrarModulo('mod-pagos');
     } else {
@@ -780,7 +848,6 @@ window.irACobrarDesdeRuta = async function(idCredito) {
     }
 
     try {
-        // 2. Averiguamos la Cédula del cliente (que es lo que usa su botón Consultar nativo)
         const { data: cred } = await supabaseClient
             .from('creditos')
             .select('clientes(cedula)')
@@ -790,7 +857,6 @@ window.irACobrarDesdeRuta = async function(idCredito) {
         if (cred && cred.clientes && cred.clientes.cedula) {
             const cedulaTarget = cred.clientes.cedula;
 
-            // 3. Ponemos la cédula en el buscador principal
             const selectorCliente = document.getElementById('selector-cliente-recaudacion');
             if (selectorCliente) {
                 let existe = Array.from(selectorCliente.options).some(opt => opt.value === cedulaTarget);
@@ -800,11 +866,9 @@ window.irACobrarDesdeRuta = async function(idCredito) {
                 }
                 selectorCliente.value = cedulaTarget;
 
-                // 4. Dejamos que SU código original haga todo el trabajo pesado
                 if (typeof buscarCreditoParaCobro === 'function') {
                     await buscarCreditoParaCobro();
 
-                    // 5. SOLUCIÓN MULTI-CRÉDITO: Esperamos a que su código termine de buscar...
                     setTimeout(() => {
                         const selectorMulti = document.getElementById('selector-multicredito');
                         if (selectorMulti) {
@@ -826,14 +890,11 @@ window.irACobrarDesdeRuta = async function(idCredito) {
 // =========================================================================
 // 📊 MOTOR VIP DE REPORTES CORPORATIVOS PDF (CAPITAL E INTERÉS)
 // =========================================================================
-
-// 1. EL DIBUJANTE DEL PDF (Crea la hoja con el membrete y las cajitas)
 window.generarReporteFinancieroPDF = function(modulo, filtroTiempo, datosTabla, totales) {
     try {
         const { jsPDF } = window.jspdf;
         const doc = new jsPDF();
 
-        // Encabezado Corporativo
         doc.setFont("helvetica", "bold");
         doc.setFontSize(18);
         doc.setTextColor(16, 185, 129);
@@ -852,7 +913,6 @@ window.generarReporteFinancieroPDF = function(modulo, filtroTiempo, datosTabla, 
         doc.setDrawColor(200, 200, 200);
         doc.line(14, 38, 196, 38);
 
-        // Cajas de Totales
         let startY = 45;
 
         doc.setFillColor(241, 245, 249);
@@ -877,7 +937,6 @@ window.generarReporteFinancieroPDF = function(modulo, filtroTiempo, datosTabla, 
         doc.setFontSize(14); doc.setTextColor(234, 179, 8);
         doc.text(`$${parseFloat(totales.totalGeneral).toFixed(2)}`, 138, startY + 15);
 
-        // Tabla de Historial
         const filasPdf = datosTabla.map(mov => {
             const esIngreso = parseFloat(mov.monto) >= 0;
             const montoTexto = esIngreso ? `+$${parseFloat(mov.monto).toFixed(2)}` : `-$${Math.abs(parseFloat(mov.monto)).toFixed(2)}`;
@@ -914,13 +973,11 @@ window.generarReporteFinancieroPDF = function(modulo, filtroTiempo, datosTabla, 
     }
 };
 
-// 2. EL PUENTE HTML DEL BOTÓN VERDE DE CAPITAL
 window.ejecutarExportacionCapital = function() {
     const filtroElegido = document.getElementById('filtro-tiempo-capital-pdf').value;
     descargarReporteCapital(filtroElegido);
 };
 
-// 3. EL EXTRACTOR DE DATOS DE LA BASE DE DATOS PARA CAPITAL (CORREGIDO)
 window.descargarReporteCapital = async function(filtroSeleccionado) {
     try {
         const { data: cajas } = await supabaseClient.from('cajas_capital').select('*');
@@ -1018,9 +1075,6 @@ window.descargarReporteCapital = async function(filtroSeleccionado) {
     }
 };
 
-// =========================================================================
-// 4. EL EXTRACTOR DE DATOS PARA UTILIDADES (INTERESES)
-// =========================================================================
 window.ejecutarExportacionInteres = function() {
     const filtroElegido = document.getElementById('filtro-tiempo-interes-pdf').value;
     descargarReporteInteres(filtroElegido);
