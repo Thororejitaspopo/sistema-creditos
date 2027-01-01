@@ -1,13 +1,43 @@
 // =========================================================================
-// 💳 MÓDULO MAESTRO DE CRÉDITOS MÓVIL (CONECTADO A CENTRAL ALPHA)
+// 💳 MÓDULO MAESTRO DE CRÉDITOS MÓVIL (AISLADO POR GAVETA Y CAJA DE COBRADOR)
 // Archivo: modulos_movil/creditos_movil.js
 // =========================================================================
 
 window.paginaActualCreditosMovil = 1;
 window.itemsPorPaginaCreditosMovil = 3;
 window.filtroTextoCreditoMovil = "";
+window.filtroCarteraCreditosMovil = 'gerencia'; // Para Gerencia: 'gerencia' | 'rutas' | 'todos'
 window.clientesCreditoCacheMovil = [];
 window.relojCreditoMovilInterval = null;
+
+function obtenerSesionCreditosMovilAlpha() {
+    if (window.sesionAlpha) return window.sesionAlpha;
+    try {
+        const raw = sessionStorage.getItem('alpha_sesion_activa');
+        if (raw) {
+            window.sesionAlpha = JSON.parse(raw);
+            return window.sesionAlpha;
+        }
+    } catch (e) {}
+    return null;
+}
+
+function esCobradorCreditosMovilAlpha() {
+    const sesion = obtenerSesionCreditosMovilAlpha();
+    return !!(sesion && sesion.rol === 'cobrador' && sesion.id);
+}
+
+function cifrarCreMovilSeguro(num) {
+    if (typeof cifrarNumeroCreditoMovil === 'function') return cifrarNumeroCreditoMovil(num).toUpperCase();
+    if (typeof cifrarNumeroCredito === 'function') return cifrarNumeroCredito(num).toUpperCase();
+    return '?';
+}
+
+function obtenerIdCreditoVisibleMovil(c) {
+    return (c && c.cobrador_id !== null && c.cobrador_id !== undefined && c.numero_credito_ruta)
+        ? c.numero_credito_ruta
+        : c?.id;
+}
 
 async function enviarSMSCreditoMovil(numero, mensaje) {
     if (typeof invocarSMSDesdeMovil === 'function') {
@@ -59,22 +89,37 @@ window.calcularProyeccionCreditoMovil = function() {
     const totalPagar = monto + totalInteres;
     const valorCuota = cuotas > 0 ? (totalPagar / cuotas) : 0;
 
-    document.getElementById('lbl-cuota-valor-movil').innerText = `$${valorCuota.toFixed(2)}`;
-    document.getElementById('lbl-interes-total-movil').innerText = `$${totalInteres.toFixed(2)}`;
-    document.getElementById('lbl-pagar-total-movil').innerText = `$${totalPagar.toFixed(2)}`;
+    const elCuota = document.getElementById('lbl-cuota-valor-movil');
+    const elInt = document.getElementById('lbl-interes-total-movil');
+    const elTot = document.getElementById('lbl-pagar-total-movil');
+    if (elCuota) elCuota.innerText = `$${valorCuota.toFixed(2)}`;
+    if (elInt) elInt.innerText = `$${totalInteres.toFixed(2)}`;
+    if (elTot) elTot.innerText = `$${totalPagar.toFixed(2)}`;
 };
 
-// 3. CARGAR CLIENTES Y BUSCADOR EN VIVO
+// 3. CARGAR CLIENTES Y BUSCADOR EN VIVO (AISLADO POR GAVETA)
 window.cargarClientesDropdownMovil = async function() {
     const selectCliente = document.getElementById('cred-cliente-id-movil');
     if (!selectCliente) return;
     selectCliente.innerHTML = '<option value="">⏳ Cargando clientes...</option>';
 
     try {
-        const { data: clientes, error } = await window.supabaseClient
+        const sesion = obtenerSesionCreditosMovilAlpha();
+        const esCobrador = esCobradorCreditosMovilAlpha();
+
+        let q = window.supabaseClient
             .from('clientes')
-            .select('id, nombres, apellidos')
+            .select('id, numero_cliente_ruta, cobrador_id, nombres, apellidos')
+            .neq('estado', 'inactivo')
             .order('nombres', { ascending: true });
+
+        if (esCobrador) {
+            q = q.eq('cobrador_id', sesion.id);
+        } else {
+            q = q.is('cobrador_id', null);
+        }
+
+        const { data: clientes, error } = await q;
         if (error) throw error;
 
         window.clientesCreditoCacheMovil = clientes || [];
@@ -88,10 +133,13 @@ window.renderizarOpcionesClientesCreditoMovil = function(lista) {
     const selectCliente = document.getElementById('cred-cliente-id-movil');
     if (!selectCliente) return;
     selectCliente.innerHTML = '<option value="">-- Seleccione un cliente activo --</option>';
-    lista.forEach(cli => {
+    (lista || []).forEach(cli => {
+        const numVis = (cli.cobrador_id !== null && cli.cobrador_id !== undefined && cli.numero_cliente_ruta)
+            ? cli.numero_cliente_ruta
+            : cli.id;
         const opt = document.createElement('option');
         opt.value = cli.id;
-        opt.textContent = `🆔 ${cli.id} - ${cli.nombres} ${cli.apellidos}`.toUpperCase();
+        opt.textContent = `🆔 ${numVis} - ${cli.nombres} ${cli.apellidos}`.toUpperCase();
         selectCliente.appendChild(opt);
     });
 };
@@ -103,12 +151,12 @@ window.filtrarClientesCreditoMovil = function(texto) {
         return;
     }
     const filtrados = window.clientesCreditoCacheMovil.filter(c =>
-        `${c.id} ${c.nombres} ${c.apellidos}`.toLowerCase().includes(termino)
+        `${c.numero_cliente_ruta || c.id} ${c.nombres} ${c.apellidos}`.toLowerCase().includes(termino)
     );
     window.renderizarOpcionesClientesCreditoMovil(filtrados);
 };
 
-// 4. CARGAR SALDOS DE CAJAS EN VIVO
+// 4. CARGAR SALDOS DE CAJAS EN VIVO (CAJA PROPIA PARA COBRADOR / MATRIZ PARA GERENTE)
 window.cargarSaldosEnSelectorCreditoMovil = async function() {
     const combo = document.getElementById('cred-forma-entrega-movil');
     if (!combo) return;
@@ -116,6 +164,22 @@ window.cargarSaldosEnSelectorCreditoMovil = async function() {
     combo.innerHTML = '<option value="">⏳ Cargando cajas...</option>';
 
     try {
+        const sesion = obtenerSesionCreditosMovilAlpha();
+        const esCobrador = esCobradorCreditosMovilAlpha();
+
+        if (esCobrador) {
+            const { data: perf, error } = await window.supabaseClient
+                .from('personal')
+                .select('saldo_caja')
+                .eq('id', sesion.id)
+                .maybeSingle();
+            if (error) throw error;
+
+            const saldoCob = parseFloat(perf?.saldo_caja || 0);
+            combo.innerHTML = `<option value="CAJA_COBRADOR" selected>🏍️ Mi Caja Disponible ($${saldoCob.toFixed(2)})</option>`;
+            return;
+        }
+
         const { data: cajas, error } = await window.supabaseClient
             .from('cajas_capital')
             .select('id, nombre_caja, saldo_actual')
@@ -132,9 +196,15 @@ window.cargarSaldosEnSelectorCreditoMovil = async function() {
     }
 };
 
-// 5. GUARDAR NUEVO CRÉDITO (CENTRAL UNIFICADA ALPHA)
+// 5. GUARDAR NUEVO CRÉDITO (AISLADO POR CAJA + CENTRAL UNIFICADA ALPHA)
 window.guardarNuevoCreditoMovil = async function() {
     const supa = window.supabaseClient;
+    const sesion = obtenerSesionCreditosMovilAlpha();
+    const esCobrador = esCobradorCreditosMovilAlpha();
+    const nombreOperador = esCobrador
+        ? `${sesion.nombres || ''} ${sesion.apellidos || ''}`.trim()
+        : 'Administrador (Móvil)';
+
     const selectorCliente = document.getElementById('cred-cliente-id-movil');
     const clienteId = selectorCliente.value;
     const monto = parseFloat(document.getElementById('cred-monto-movil').value);
@@ -170,69 +240,147 @@ window.guardarNuevoCreditoMovil = async function() {
     }
 
     try {
-        // Verificar saldo de caja
-        const { data: caja, error: errCaja } = await supa.from('cajas_capital').select('saldo_actual, nombre_caja').eq('id', parseInt(cajaId)).single();
-        if (errCaja) throw errCaja;
-        if (monto > parseFloat(caja.saldo_actual)) {
-            alert(`❌ Fondos insuficientes en [${caja.nombre_caja}].\nDisponible: $${parseFloat(caja.saldo_actual).toFixed(2)}`);
+        // 1. Verificar pertenencia y límite de créditos del cliente
+        const { data: infoCliente, error: errCli } = await supa
+            .from('clientes')
+            .select('cobrador_id, nivel, limite_creditos, whatsapp, nombres, apellidos, cedula')
+            .eq('id', parseInt(clienteId))
+            .single();
+        if (errCli) throw errCli;
+
+        if (esCobrador && String(infoCliente.cobrador_id) !== String(sesion.id)) {
+            alert("🔒 Acceso denegado: este cliente no pertenece a tu ruta.");
+            return;
+        }
+        if (!esCobrador && infoCliente.cobrador_id !== null && infoCliente.cobrador_id !== undefined) {
+            alert("⚠️ Este cliente pertenece a la ruta de un cobrador. Usa únicamente tus clientes de Gerencia.");
             return;
         }
 
-        // Verificar límite de créditos del cliente
-        const { data: infoCliente, error: errCli } = await supa.from('clientes').select('nivel, limite_creditos, whatsapp, nombres, apellidos, cedula').eq('id', parseInt(clienteId)).single();
-        if (errCli) throw errCli;
-
-        const { data: creditosCliente, error: errCont } = await supa.from('creditos').select('id, estado').eq('cliente_id', parseInt(clienteId));
+        const { data: creditosCliente, error: errCont } = await supa
+            .from('creditos')
+            .select('id, estado')
+            .eq('cliente_id', parseInt(clienteId));
         if (errCont) throw errCont;
 
-        const activos = creditosCliente.filter(c => c.estado === 'activo');
+        const activos = (creditosCliente || []).filter(c => c.estado === 'activo');
         const limiteMax = parseInt(infoCliente.limite_creditos) || 2;
         if (activos.length >= limiteMax) {
             alert(`❌ Límite de créditos alcanzado.\nNivel: ${infoCliente.nivel || 'Sin Nivel'}\nActivos: ${activos.length} / Máx: ${limiteMax}`);
             return;
         }
 
-        const numeroCredito = creditosCliente.length + 1;
-
-        // Insertar crédito
-        const { data: resCred, error: errIns } = await supa.from('creditos').insert([{
-            cliente_id: parseInt(clienteId),
-            caja_id: parseInt(cajaId),
-            monto_capital: monto,
-            tasa_interes: tasa,
-            total_interes: totalInteres,
-            total_pagar: totalPagar,
-            saldo_pendiente: totalPagar,
-            num_cuotas: cuotas,
-            valor_cuota: valorCuota,
-            estado: 'activo',
-            usuario_registro: 'Administrador (Móvil)',
-            frecuencia_pago: modalidadTextoOrig,
-            forma_entrega: comboEntrega.options[comboEntrega.selectedIndex].text,
-            fecha_vencimiento_actual: fechaVencimientoCalculada
-        }]).select();
-        if (errIns) throw errIns;
-
-        const nuevoCreditoId = resCred && resCred.length > 0 ? resCred[0].id : null;
-
-        // Descontar de caja
-        const nuevoSaldoCaja = parseFloat(caja.saldo_actual) - monto;
-        const { error: errUpd } = await supa.from('cajas_capital').update({ saldo_actual: nuevoSaldoCaja }).eq('id', parseInt(cajaId));
-        if (errUpd) throw errUpd;
-
-        const codBancario = `${infoCliente.nombres.charAt(0).toUpperCase()}${infoCliente.apellidos.charAt(0).toUpperCase()}-${infoCliente.cedula.slice(-4)}`;
-        const codCifrado = typeof cifrarNumeroCreditoMovil === 'function' ? cifrarNumeroCreditoMovil(numeroCredito).toUpperCase() : '?';
+        const numeroCredito = (creditosCliente || []).length + 1;
+        const codBancario = `${infoCliente.nombres.charAt(0).toUpperCase()}${infoCliente.apellidos.charAt(0).toUpperCase()}-${String(infoCliente.cedula || '0000').slice(-4)}`;
+        const codCifrado = cifrarCreMovilSeguro(numeroCredito);
         const codigoOficial = `${codBancario} | CRE #${numeroCredito} [${codCifrado}]`;
         const codigoSMS = `${codBancario} | CRE #${codCifrado}`;
         const nombreCompleto = `${infoCliente.nombres.toUpperCase()} ${infoCliente.apellidos.toUpperCase()}`;
 
-        // Registrar auditoría en historial_capital
-        await supa.from('historial_capital').insert([{
-            caja_id: parseInt(cajaId),
-            credito_id: nuevoCreditoId,
-            monto: -monto,
-            concepto: `DESEMBOLSO: ${codigoOficial} - ${nombreCompleto}`
-        }]);
+        // 2. Verificar fondos e insertar según rol
+        if (esCobrador) {
+            const { data: perfCob, error: errPerf } = await supa
+                .from('personal')
+                .select('saldo_caja')
+                .eq('id', sesion.id)
+                .single();
+            if (errPerf) throw errPerf;
+
+            const saldoAntCob = parseFloat(perfCob.saldo_caja || 0);
+            if (monto > saldoAntCob) {
+                alert(`❌ Fondos insuficientes en tu caja.\nDisponible: $${saldoAntCob.toFixed(2)}\nSolicita un fondeo a Gerencia.`);
+                return;
+            }
+
+            const { data: resCred, error: errIns } = await supa.from('creditos').insert([{
+                cliente_id: parseInt(clienteId),
+                caja_id: null,
+                cobrador_id: sesion.id,
+                monto_capital: monto,
+                tasa_interes: tasa,
+                total_interes: totalInteres,
+                total_pagar: totalPagar,
+                saldo_pendiente: totalPagar,
+                num_cuotas: cuotas,
+                valor_cuota: valorCuota,
+                estado: 'activo',
+                usuario_registro: nombreOperador,
+                frecuencia_pago: modalidadTextoOrig,
+                forma_entrega: `EFECTIVO (CAJA ${nombreOperador.toUpperCase()})`,
+                fecha_vencimiento_actual: fechaVencimientoCalculada
+            }]).select();
+            if (errIns) throw errIns;
+
+            const nuevoSaldoCob = Math.round((saldoAntCob - monto) * 100) / 100;
+            const { error: errUpdCob } = await supa
+                .from('personal')
+                .update({ saldo_caja: nuevoSaldoCob })
+                .eq('id', sesion.id);
+            if (errUpdCob) throw errUpdCob;
+
+            await supa.from('historial_caja_cobradores').insert([{
+                cobrador_id: sesion.id,
+                boveda: 'CAPITAL',
+                tipo: 'DESEMBOLSO_CREDITO',
+                naturaleza: 'EGRESO',
+                metodo_pago: 'EFECTIVO',
+                monto: monto,
+                saldo_anterior: saldoAntCob,
+                saldo_nuevo: nuevoSaldoCob,
+                concepto: `DESEMBOLSO: ${codigoOficial} - ${nombreCompleto}`,
+                realizado_por: nombreOperador
+            }]);
+
+            if (typeof window.cargarSaldoCobradorMovil === 'function') {
+                window.cargarSaldoCobradorMovil();
+            }
+        } else {
+            const { data: caja, error: errCaja } = await supa
+                .from('cajas_capital')
+                .select('saldo_actual, nombre_caja')
+                .eq('id', parseInt(cajaId))
+                .single();
+            if (errCaja) throw errCaja;
+
+            if (monto > parseFloat(caja.saldo_actual)) {
+                alert(`❌ Fondos insuficientes en [${caja.nombre_caja}].\nDisponible: $${parseFloat(caja.saldo_actual).toFixed(2)}`);
+                return;
+            }
+
+            const { data: resCred, error: errIns } = await supa.from('creditos').insert([{
+                cliente_id: parseInt(clienteId),
+                caja_id: parseInt(cajaId),
+                cobrador_id: null,
+                monto_capital: monto,
+                tasa_interes: tasa,
+                total_interes: totalInteres,
+                total_pagar: totalPagar,
+                saldo_pendiente: totalPagar,
+                num_cuotas: cuotas,
+                valor_cuota: valorCuota,
+                estado: 'activo',
+                usuario_registro: nombreOperador,
+                frecuencia_pago: modalidadTextoOrig,
+                forma_entrega: comboEntrega.options[comboEntrega.selectedIndex].text,
+                fecha_vencimiento_actual: fechaVencimientoCalculada
+            }]).select();
+            if (errIns) throw errIns;
+
+            const nuevoCreditoId = resCred && resCred.length > 0 ? resCred[0].id : null;
+            const nuevoSaldoCaja = parseFloat(caja.saldo_actual) - monto;
+            const { error: errUpd } = await supa
+                .from('cajas_capital')
+                .update({ saldo_actual: nuevoSaldoCaja })
+                .eq('id', parseInt(cajaId));
+            if (errUpd) throw errUpd;
+
+            await supa.from('historial_capital').insert([{
+                caja_id: parseInt(cajaId),
+                credito_id: nuevoCreditoId,
+                monto: -monto,
+                concepto: `DESEMBOLSO: ${codigoOficial} - ${nombreCompleto}`
+            }]);
+        }
 
         // 📡 ENVÍO UNIFICADO DE VOUCHER (WHATSAPP / SMS / AMBOS)
         const canalElegido = typeof window.elegirCanalComunicacionAlpha === 'function'
@@ -255,11 +403,16 @@ window.guardarNuevoCreditoMovil = async function() {
                 h = h % 12 || 12;
                 const fechaHoraTxt = `${dias[ahora.getDay()]} ${String(ahora.getDate()).padStart(2, '0')}/${meses[ahora.getMonth()]}/${ahora.getFullYear()} | ${String(h).padStart(2, '0')}:${m} ${ampm}`;
 
-                // 📲 Formato Compacto para SMS
-                const msjVoucherSMS = `=== SISTEMA ALPHA ===\n${fechaHoraTxt}\n\n🆔 Ref: ${codigoSMS}\n👤 Cliente: ${nombreCompleto}\n\n💰 Monto: $${monto.toFixed(2)}\n💵 Cuota: $${valorCuota.toFixed(2)}\n🔄 Modalidad: ${modalidadNombre}\n📊 Total: $${totalPagar.toFixed(2)}\n🔢 Cuotas: ${cuotas}\n\nConserva este msj. ¡Gracias!\n🚫 POR FAVOR, NO RESPONDER A ESTE MENSAJE.`;
+                const autorSMS = esCobrador ? `\nAsesor: ${nombreOperador}` : '';
+                const autorWA = esCobrador ? `\n🏍️ *Asesor de Ruta:* ${nombreOperador}` : '';
 
-                // 💬 Formato Ejecutivo para WhatsApp
-                const msjVoucherWA = `🏛️ *SISTEMA ALPHA — CONTRATO APROBADO*\n📅 _${fechaHoraTxt}_\n━━━━━━━━━━━━━━━━━━━━\n🆔 *Ref:* \`${codigoSMS}\`\n👤 *Cliente:* ${nombreCompleto}\n\n🎉 *¡SU CRÉDITO HA SIDO DESEMBOLSADO!*\nEstimado cliente, aquí tiene el respaldo oficial de las condiciones de su contrato:\n\n💰 *Capital Entregado:* *$${monto.toFixed(2)}*\n💵 *Valor de Cuota:* *$${valorCuota.toFixed(2)}*\n🔄 *Modalidad:* ${modalidadNombre}\n📊 *Total a Pagar:* *$${totalPagar.toFixed(2)}*\n🔢 *N° de Cuotas:* ${cuotas}\n━━━━━━━━━━━━━━━━━━━━\n📌 _Conserve este comprobante digital para su control._\n🙏 ¡Gracias por su confianza!\n\n🚫 _Mensaje automático — Por favor no responder._`;
+                const msjVoucherSMS = `=== SISTEMA ALPHA ===\n${fechaHoraTxt}\n\n🆔 Ref: ${codigoSMS}\n👤 Cliente: ${nombreCompleto}${autorSMS}\n\n💰 Monto: $${monto.toFixed(2)}\n💵 Cuota: $${valorCuota.toFixed(2)}\n🔄 Modalidad: ${modalidadNombre}\n📊 Total: $${totalPagar.toFixed(2)}\n🔢 Cuotas: ${cuotas}\n\nConserva este msj. ¡Gracias!\n🚫 POR FAVOR, NO RESPONDER A ESTE MENSAJE.`;
+
+                const msjVoucherWA = `🏛️ *SISTEMA ALPHA — CONTRATO APROBADO*\n📅 _${fechaHoraTxt}_\n━━━━━━━━━━━━━━━━━━━━\n🆔 *Ref:* \`${codigoSMS}\`\n👤 *Cliente:* ${nombreCompleto}${autorWA}\n\n🎉 *¡SU CRÉDITO HA SIDO DESEMBOLSADO!*\nEstimado cliente, aquí tiene el respaldo oficial de las condiciones de su contrato:\n\n💰 *Capital Entregado:* *$${monto.toFixed(2)}*\n💵 *Valor de Cuota:* *$${valorCuota.toFixed(2)}*\n🔄 *Modalidad:* ${modalidadNombre}\n📊 *Total a Pagar:* *$${totalPagar.toFixed(2)}*\n🔢 *N° de Cuotas:* ${cuotas}\n━━━━━━━━━━━━━━━━━━━━\n📌 _Conserve este comprobante digital para su control._\n🙏 ¡Gracias por su confianza!\n\n🚫 _Mensaje automático — Por favor no responder._`;
+
+                const etiquetaCopia = esCobrador
+                    ? `[COPIA NUEVO CRÉDITO - ${nombreOperador}]`
+                    : '[COPIA NUEVO CRÉDITO]';
 
                 if (typeof window.enviarComunicacionAlpha === 'function') {
                     await window.enviarComunicacionAlpha({
@@ -269,7 +422,7 @@ window.guardarNuevoCreditoMovil = async function() {
                         mensajeSMS: msjVoucherSMS,
                         mensajeWA: msjVoucherWA,
                         copiaGerenteSMS: true,
-                        etiquetaCopiaGerente: '[COPIA NUEVO CRÉDITO]'
+                        etiquetaCopiaGerente: etiquetaCopia
                     });
                 } else {
                     await enviarSMSCreditoMovil(infoCliente.whatsapp, msjVoucherSMS);
@@ -284,12 +437,13 @@ window.guardarNuevoCreditoMovil = async function() {
         }
 
         // Limpiar formulario y recargar
-        document.getElementById('cred-cliente-buscar-movil').value = '';
+        const elBusq = document.getElementById('cred-cliente-buscar-movil');
+        if (elBusq) elBusq.value = '';
         window.renderizarOpcionesClientesCreditoMovil(window.clientesCreditoCacheMovil);
         document.getElementById('cred-cliente-id-movil').value = '';
         document.getElementById('cred-monto-movil').value = '';
         document.getElementById('cred-cuotas-movil').value = '30';
-        document.getElementById('cred-forma-entrega-movil').value = '';
+        if (!esCobrador) document.getElementById('cred-forma-entrega-movil').value = '';
         window.calcularProyeccionCreditoMovil();
         await window.cargarSaldosEnSelectorCreditoMovil();
         await window.cargarHistorialCreditosMovil();
@@ -300,7 +454,43 @@ window.guardarNuevoCreditoMovil = async function() {
     }
 };
 
-// 6. HISTORIAL DE CRÉDITOS PAGINADO + BUSCADOR
+// 6. BARRA DE CARTERA (SOLO GERENCIA) + HISTORIAL PAGINADO + BUSCADOR
+function renderizarBarraCarteraCreditosMovil() {
+    const contenedor = document.getElementById('lista-creditos-movil');
+    if (!contenedor || !contenedor.parentNode) return;
+
+    const barraExistente = document.getElementById('barra-filtro-cartera-creditos-movil');
+    if (esCobradorCreditosMovilAlpha()) {
+        if (barraExistente) barraExistente.remove();
+        return;
+    }
+
+    let barra = barraExistente;
+    if (!barra) {
+        barra = document.createElement('div');
+        barra.id = 'barra-filtro-cartera-creditos-movil';
+        barra.style.cssText = 'display:grid; grid-template-columns:repeat(3, 1fr); gap:6px; margin-bottom:10px;';
+        contenedor.parentNode.insertBefore(barra, contenedor);
+    }
+
+    const modo = window.filtroCarteraCreditosMovil || 'gerencia';
+    const estiloBtn = (activo) => activo
+        ? 'padding:8px 6px; border:none; border-radius:8px; font-size:11px; font-weight:900; background:#0f172a; color:#ffffff; cursor:pointer;'
+        : 'padding:8px 6px; border:1px solid #cbd5e1; border-radius:8px; font-size:11px; font-weight:800; background:#ffffff; color:#475569; cursor:pointer;';
+
+    barra.innerHTML = `
+        <button type="button" onclick="cambiarFiltroCarteraCreditosMovil('gerencia')" style="${estiloBtn(modo === 'gerencia')}">👑 Míos</button>
+        <button type="button" onclick="cambiarFiltroCarteraCreditosMovil('rutas')" style="${estiloBtn(modo === 'rutas')}">🏍️ Rutas</button>
+        <button type="button" onclick="cambiarFiltroCarteraCreditosMovil('todos')" style="${estiloBtn(modo === 'todos')}">🌐 Todos</button>
+    `;
+}
+
+window.cambiarFiltroCarteraCreditosMovil = function(modo) {
+    window.filtroCarteraCreditosMovil = modo || 'gerencia';
+    window.paginaActualCreditosMovil = 1;
+    window.cargarHistorialCreditosMovil();
+};
+
 window.buscarCreditoEnVivoMovil = function() {
     const inp = document.getElementById('buscador-creditos-movil');
     if (inp) {
@@ -318,17 +508,31 @@ window.cambiarPaginaCreditosMovil = function(nuevaPag) {
 window.cargarHistorialCreditosMovil = async function() {
     const contenedor = document.getElementById('lista-creditos-movil');
     if (!contenedor) return;
+
+    renderizarBarraCarteraCreditosMovil();
     contenedor.innerHTML = '<div style="text-align:center; padding:15px; color:#94a3b8; font-size:12px;">⏳ Cargando créditos...</div>';
 
     const supa = window.supabaseClient;
+    const sesion = obtenerSesionCreditosMovilAlpha();
+    const esCobrador = esCobradorCreditosMovilAlpha();
+
     const desde = (window.paginaActualCreditosMovil - 1) * window.itemsPorPaginaCreditosMovil;
     const hasta = desde + window.itemsPorPaginaCreditosMovil - 1;
 
     let consulta = supa
         .from('creditos')
-        .select(`id, cliente_id, monto_capital, total_pagar, monto_mora, tasa_interes, fecha_emision, frecuencia_pago, valor_cuota, forma_entrega, num_cuotas, estado, clientes!inner(nombres, apellidos, cedula, estado)`, { count: 'exact' })
-        .eq('clientes.estado', 'activo')
+        .select(`id, cobrador_id, numero_credito_ruta, usuario_registro, cliente_id, monto_capital, total_pagar, monto_mora, tasa_interes, fecha_emision, frecuencia_pago, valor_cuota, forma_entrega, num_cuotas, estado, clientes!inner(nombres, apellidos, cedula, estado)`, { count: 'exact' })
+        .neq('clientes.estado', 'inactivo')
         .in('estado', ['activo', 'congelado']);
+
+    // 🔒 AISLAMIENTO POR ROL / CARTERA
+    if (esCobrador) {
+        consulta = consulta.eq('cobrador_id', sesion.id);
+    } else if (window.filtroCarteraCreditosMovil === 'gerencia') {
+        consulta = consulta.is('cobrador_id', null);
+    } else if (window.filtroCarteraCreditosMovil === 'rutas') {
+        consulta = consulta.not('cobrador_id', 'is', null);
+    }
 
     if (window.filtroTextoCreditoMovil !== "") {
         consulta = consulta.or(
@@ -341,7 +545,7 @@ window.cargarHistorialCreditosMovil = async function() {
     if (error) { contenedor.innerHTML = '<div style="color:#ef4444; text-align:center;">❌ Error al cargar.</div>'; return; }
 
     if (!data || data.length === 0) {
-        contenedor.innerHTML = `<div style="text-align:center; color:#94a3b8; padding:15px; font-size:12px;">No hay créditos registrados.</div>`;
+        contenedor.innerHTML = `<div style="text-align:center; color:#94a3b8; padding:15px; font-size:12px;">${esCobrador ? '🏍️ Aún no tienes créditos activos en tu ruta.' : 'No hay créditos registrados en esta cartera.'}</div>`;
         return;
     }
 
@@ -358,7 +562,7 @@ window.cargarHistorialCreditosMovil = async function() {
     const procesados = await Promise.all(data.map(async c => {
         const { data: todos } = await supa.from('creditos').select('id').eq('cliente_id', c.cliente_id).order('id', { ascending: true });
         const numCre = todos ? (todos.findIndex(tc => tc.id === c.id) + 1) : 1;
-        const codCif = typeof cifrarNumeroCreditoMovil === 'function' ? cifrarNumeroCreditoMovil(numCre).toUpperCase() : '?';
+        const codCif = cifrarCreMovilSeguro(numCre);
         const codBanc = `${(c.clientes?.nombres || 'X').charAt(0).toUpperCase()}${(c.clientes?.apellidos || 'X').charAt(0).toUpperCase()}-${(c.clientes?.cedula || '0000').slice(-4)}`;
         c.codigoOficial = `${codBanc} | CRE #${numCre} [${codCif}]`;
         c.totalAbonado = pagosPorCred[c.id] || 0;
@@ -368,7 +572,7 @@ window.cargarHistorialCreditosMovil = async function() {
     const ahoraMs = new Date().getTime();
     const htmlCards = procesados.map(c => {
         const fObj = new Date(c.fecha_emision);
-        const esEditable = (ahoraMs - fObj.getTime()) < 86400000;
+        const esEditable = !esCobrador && ((ahoraMs - fObj.getTime()) < 86400000);
         let h = fObj.getHours();
         const m = String(fObj.getMinutes()).padStart(2, '0');
         const ampm = h >= 12 ? 'p. m.' : 'a. m.';
@@ -378,13 +582,19 @@ window.cargarHistorialCreditosMovil = async function() {
         const moraExtra = parseFloat(c.monto_mora) || 0;
         const deudaTotal = (parseFloat(c.total_pagar) - c.totalAbonado) + moraExtra;
         const esCong = c.estado === 'congelado';
+        const idVisible = obtenerIdCreditoVisibleMovil(c);
+
+        const badgeRuta = (!esCobrador && c.cobrador_id)
+            ? `<div style="margin-top:4px;"><span style="background:#dcfce7; color:#15803d; padding:2px 7px; border-radius:8px; font-size:9px; font-weight:800;">🏍️ Ruta: ${c.usuario_registro || ('Cobrador #' + c.cobrador_id)}</span></div>`
+            : '';
 
         return `
         <div style="background:white; border:1px solid #e2e8f0; border-left:5px solid ${esCong ? '#0284c7' : '#10b981'}; border-radius:10px; padding:12px; margin-bottom:10px; box-shadow:0 2px 4px rgba(0,0,0,0.03);">
             <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:6px; margin-bottom:6px;">
                 <div>
                     <div style="font-weight:900; font-size:13px; color:#1e293b;">${nombre} ${esCong ? '<span style="background:#e0f2fe; color:#0284c7; padding:2px 5px; border-radius:4px; font-size:9px;">🧊 CONG.</span>' : ''}</div>
-                    <span style="display:inline-block; margin-top:3px; color:#0284c7; background:#e0f2fe; padding:2px 6px; border-radius:4px; font-size:10px; font-weight:bold;">🆔 ID:${c.id} | ${c.codigoOficial}</span>
+                    <span style="display:inline-block; margin-top:3px; color:#0284c7; background:#e0f2fe; padding:2px 6px; border-radius:4px; font-size:10px; font-weight:bold;">🆔 ID:${idVisible} | ${c.codigoOficial}</span>
+                    ${badgeRuta}
                 </div>
                 <div style="display:flex; gap:10px; font-size:16px;">
                     <button onclick="reenviarVoucherMovil(${c.id})" style="border:none; background:none; padding:0; cursor:pointer;" title="Reenviar">📩</button>
@@ -410,7 +620,7 @@ window.cargarHistorialCreditosMovil = async function() {
         </div>`;
     }).join('');
 
-    const totalPags = Math.ceil(count / window.itemsPorPaginaCreditosMovil);
+    const totalPags = Math.ceil((count || 0) / window.itemsPorPaginaCreditosMovil);
     const pagHTML = totalPags > 1 ? `
         <div style="display:flex; justify-content:space-between; align-items:center; margin-top:12px; padding-top:10px; border-top:1px dashed #cbd5e1;">
             <button onclick="cambiarPaginaCreditosMovil(${window.paginaActualCreditosMovil - 1})" ${window.paginaActualCreditosMovil === 1 ? 'disabled' : ''} style="padding:6px 12px; font-size:12px; font-weight:bold; background:white; border:1px solid #cbd5e1; border-radius:6px;">◀ Ant</button>
@@ -421,8 +631,13 @@ window.cargarHistorialCreditosMovil = async function() {
     contenedor.innerHTML = htmlCards + pagHTML;
 };
 
-// 7. EDITAR CRÉDITO (24H + CENTRAL UNIFICADA ALPHA)
+// 7. EDITAR CRÉDITO (SOLO GERENCIA — 24H + RESPALDO CONTABLE POR CAJA)
 window.editarCreditoMovil = async function(id, montoActual) {
+    if (esCobradorCreditosMovilAlpha()) {
+        alert("🔒 Solo Gerencia tiene permiso para editar créditos.");
+        return;
+    }
+
     const entrada = prompt(`✏️ EDITAR CRÉDITO #${id}\n\nMonto actual: $${parseFloat(montoActual).toFixed(2)}\nIngrese el nuevo monto de capital:`, montoActual);
     if (!entrada) return;
     const nuevoMonto = parseFloat(entrada);
@@ -432,7 +647,7 @@ window.editarCreditoMovil = async function(id, montoActual) {
         const supa = window.supabaseClient;
         const { data: cred, error: errF } = await supa
             .from('creditos')
-            .select('tasa_interes, monto_capital, caja_id, valor_cuota, cliente_id, fecha_emision, frecuencia_pago, num_cuotas')
+            .select('cobrador_id, tasa_interes, monto_capital, caja_id, valor_cuota, cliente_id, fecha_emision, frecuencia_pago, num_cuotas')
             .eq('id', id).single();
         if (errF) throw errF;
         if ((new Date().getTime() - new Date(cred.fecha_emision).getTime()) > 86400000) {
@@ -441,48 +656,87 @@ window.editarCreditoMovil = async function(id, montoActual) {
         }
 
         const { data: cli } = await supa.from('clientes').select('nombres, apellidos, cedula, whatsapp').eq('id', cred.cliente_id).single();
-        const { data: caja } = await supa.from('cajas_capital').select('nombre_caja, saldo_actual').eq('id', cred.caja_id).single();
 
-        const capAnt = parseFloat(cred.monto_capital);
-        const saldoDisp = parseFloat(caja.saldo_actual);
-        if (nuevoMonto > capAnt && saldoDisp < (nuevoMonto - capAnt)) {
-            alert(`❌ Fondos insuficientes en [${caja.nombre_caja}].`);
-            return;
-        }
-
-        // Motor de código bancario y CRE cifrado
         const { data: todosCreditos } = await supa.from('creditos').select('id').eq('cliente_id', cred.cliente_id).order('id', { ascending: true });
         let numeroCredito = 1;
         if (todosCreditos) {
             const idx = todosCreditos.findIndex(c => c.id === Number(id));
             if (idx !== -1) numeroCredito = idx + 1;
         }
-        const codBancario = `${cli.nombres.charAt(0).toUpperCase()}${cli.apellidos.charAt(0).toUpperCase()}-${cli.cedula.slice(-4)}`;
-        const codCifrado = typeof cifrarNumeroCreditoMovil === 'function' ? cifrarNumeroCreditoMovil(numeroCredito).toUpperCase() : '?';
+        const codBancario = `${cli.nombres.charAt(0).toUpperCase()}${cli.apellidos.charAt(0).toUpperCase()}-${String(cli.cedula || '0000').slice(-4)}`;
+        const codCifrado = cifrarCreMovilSeguro(numeroCredito);
         const codigoOficial = `${codBancario} | CRE #${numeroCredito} [${codCifrado}]`;
         const codigoSMS = `${codBancario} | CRE #${codCifrado}`;
         const nomComp = `${cli.nombres.toUpperCase()} ${cli.apellidos.toUpperCase()}`;
 
+        const capAnt = parseFloat(cred.monto_capital);
+        const diferencia = capAnt - nuevoMonto; // positivo devuelve a caja, negativo descuenta extra
+
         const tasa = parseFloat(cred.tasa_interes || 0);
-        const nuevoTotal = nuevoMonto + (nuevoMonto * (tasa / 100));
+        const nuevoInteres = parseFloat((nuevoMonto * (tasa / 100)).toFixed(2));
+        const nuevoTotal = parseFloat((nuevoMonto + nuevoInteres).toFixed(2));
         const totalAnt = capAnt + (capAnt * (tasa / 100));
-        const nuevaCuota = totalAnt > 0 ? (nuevoTotal * parseFloat(cred.valor_cuota || 0)) / totalAnt : 0;
+        const nuevaCuota = totalAnt > 0 ? parseFloat(((nuevoTotal * parseFloat(cred.valor_cuota || 0)) / totalAnt).toFixed(2)) : 0;
 
-        await supa.from('creditos').update({
-            monto_capital: nuevoMonto,
-            total_pagar: nuevoTotal,
-            saldo_pendiente: nuevoTotal,
-            valor_cuota: nuevaCuota
-        }).eq('id', id);
+        if (cred.cobrador_id) {
+            // Ajuste sobre caja del cobrador
+            const { data: perfCob, error: errCob } = await supa.from('personal').select('saldo_caja').eq('id', cred.cobrador_id).single();
+            if (errCob) throw errCob;
+            const saldoDispCob = parseFloat(perfCob.saldo_caja || 0);
+            if (nuevoMonto > capAnt && saldoDispCob < (nuevoMonto - capAnt)) {
+                alert(`❌ Fondos insuficientes en la caja del cobrador ($${saldoDispCob.toFixed(2)}).`);
+                return;
+            }
+            const nuevoSaldoCob = Math.round((saldoDispCob + diferencia) * 100) / 100;
 
-        await supa.from('cajas_capital').update({
-            saldo_actual: saldoDisp + (capAnt - nuevoMonto)
-        }).eq('id', cred.caja_id);
+            await supa.from('creditos').update({
+                monto_capital: nuevoMonto,
+                total_interes: nuevoInteres,
+                total_pagar: nuevoTotal,
+                saldo_pendiente: nuevoTotal,
+                valor_cuota: nuevaCuota
+            }).eq('id', id);
 
-        await supa.from('historial_capital').update({
-            monto: -nuevoMonto,
-            concepto: `DESEMBOLSO: ${codigoOficial} - ${nomComp} | 🟡 (CORREGIDO)`
-        }).eq('credito_id', Number(id));
+            await supa.from('personal').update({ saldo_caja: nuevoSaldoCob }).eq('id', cred.cobrador_id);
+
+            await supa.from('historial_caja_cobradores').insert([{
+                cobrador_id: cred.cobrador_id,
+                boveda: 'CAPITAL',
+                tipo: 'AJUSTE_EDICION_CREDITO',
+                naturaleza: diferencia >= 0 ? 'INGRESO' : 'EGRESO',
+                metodo_pago: 'EFECTIVO',
+                monto: Math.abs(diferencia),
+                saldo_anterior: saldoDispCob,
+                saldo_nuevo: nuevoSaldoCob,
+                concepto: `EDICIÓN CRÉDITO ${codigoOficial} - ${nomComp} ($${capAnt.toFixed(2)} -> $${nuevoMonto.toFixed(2)})`,
+                realizado_por: 'GERENCIA (MÓVIL)'
+            }]);
+        } else {
+            // Ajuste sobre caja matriz / banco
+            const { data: caja } = await supa.from('cajas_capital').select('nombre_caja, saldo_actual').eq('id', cred.caja_id).single();
+            const saldoDisp = parseFloat(caja.saldo_actual);
+            if (nuevoMonto > capAnt && saldoDisp < (nuevoMonto - capAnt)) {
+                alert(`❌ Fondos insuficientes en [${caja.nombre_caja}].`);
+                return;
+            }
+
+            await supa.from('creditos').update({
+                monto_capital: nuevoMonto,
+                total_interes: nuevoInteres,
+                total_pagar: nuevoTotal,
+                saldo_pendiente: nuevoTotal,
+                valor_cuota: nuevaCuota
+            }).eq('id', id);
+
+            await supa.from('cajas_capital').update({
+                saldo_actual: saldoDisp + diferencia
+            }).eq('id', cred.caja_id);
+
+            await supa.from('historial_capital').update({
+                monto: -nuevoMonto,
+                concepto: `DESEMBOLSO: ${codigoOficial} - ${nomComp} | 🟡 (CORREGIDO)`
+            }).eq('credito_id', Number(id));
+        }
 
         // 📡 NOTIFICACIÓN UNIFICADA DE EDICIÓN
         const canalElegido = typeof window.elegirCanalComunicacionAlpha === 'function'
@@ -505,10 +759,8 @@ window.editarCreditoMovil = async function(id, montoActual) {
                 h = h % 12 || 12;
                 const fechaHoraTxt = `${dias[ahora.getDay()]} ${String(ahora.getDate()).padStart(2, '0')}/${meses[ahora.getMonth()]}/${ahora.getFullYear()} | ${String(h).padStart(2, '0')}:${m} ${ampm}`;
 
-                // 📲 Formato Compacto para SMS
                 const msjModSMS = `=== SISTEMA ALPHA ===\n${fechaHoraTxt}\n\n🆔 Ref: ${codigoSMS}\n👤 Cliente: ${nomComp}\n\nHola, los datos de tu credito han sido MODIFICADOS con exito.\n\n💰 Nuevo Monto: $${nuevoMonto.toFixed(2)}\n💵 Nueva Cuota: $${nuevaCuota.toFixed(2)}\n🔄 Modalidad: ${modalidadNombre}\n📊 Total: $${nuevoTotal.toFixed(2)}\n🔢 Cuotas: ${cred.num_cuotas}\n\nConserva este msj. ¡Gracias!\n🚫 POR FAVOR, NO RESPONDER A ESTE MENSAJE.`;
 
-                // 💬 Formato Ejecutivo para WhatsApp
                 const msjModWA = `🏛️ *SISTEMA ALPHA — MODIFICACIÓN DE CONTRATO*\n📅 _${fechaHoraTxt}_\n━━━━━━━━━━━━━━━━━━━━\n🆔 *Ref:* \`${codigoSMS}\`\n👤 *Cliente:* ${nomComp}\n\n✏️ *ACTUALIZACIÓN DE CONDICIONES DEL CRÉDITO*\nEstimado cliente, le informamos que los datos de su crédito han sido modificados exitosamente:\n\n🔸 *Capital Anterior:* ~$${capAnt.toFixed(2)}~\n✅ *Nuevo Capital:* *$${nuevoMonto.toFixed(2)}*\n💵 *Nueva Cuota:* *$${nuevaCuota.toFixed(2)}*\n🔄 *Modalidad:* ${modalidadNombre}\n📊 *Nuevo Total a Pagar:* *$${nuevoTotal.toFixed(2)}*\n🔢 *N° de Cuotas:* ${cred.num_cuotas}\n━━━━━━━━━━━━━━━━━━━━\n📌 _Conserve este comprobante actualizado para su control._\n🙏 ¡Gracias por su confianza!\n\n🚫 _Mensaje automático — Por favor no responder._`;
 
                 if (typeof window.enviarComunicacionAlpha === 'function') {
@@ -540,8 +792,13 @@ window.editarCreditoMovil = async function(id, montoActual) {
     }
 };
 
-// 8. ANULAR CRÉDITO (24H + CENTRAL UNIFICADA ALPHA)
+// 8. ANULAR CRÉDITO (SOLO GERENCIA — 24H + DEVOLUCIÓN A CAJA CORRESPONDIENTE)
 window.anularCreditoMovil = async function(idCredito, capitalPrestado) {
+    if (esCobradorCreditosMovilAlpha()) {
+        alert("🔒 Solo Gerencia tiene permiso para anular créditos.");
+        return;
+    }
+
     if (!confirm(`⚠️ ¿Anular el crédito #${idCredito}?\nSe devolverán $${capitalPrestado} a la caja de origen.`)) return;
 
     try {
@@ -555,26 +812,47 @@ window.anularCreditoMovil = async function(idCredito, capitalPrestado) {
             const idx = todosCreditos.findIndex(c => c.id === Number(idCredito));
             if (idx !== -1) numeroCredito = idx + 1;
         }
-        const codBancario = `${cli.nombres.charAt(0).toUpperCase()}${cli.apellidos.charAt(0).toUpperCase()}-${cli.cedula.slice(-4)}`;
-        const codCifrado = typeof cifrarNumeroCreditoMovil === 'function' ? cifrarNumeroCreditoMovil(numeroCredito).toUpperCase() : '?';
+        const codBancario = `${cli.nombres.charAt(0).toUpperCase()}${cli.apellidos.charAt(0).toUpperCase()}-${String(cli.cedula || '0000').slice(-4)}`;
+        const codCifrado = cifrarCreMovilSeguro(numeroCredito);
         const codigoOficial = `${codBancario} | CRE #${numeroCredito} [${codCifrado}]`;
         const codigoSMS = `${codBancario} | CRE #${numeroCredito} [${codCifrado}]`;
         const nomComp = `${cli.nombres.toUpperCase()} ${cli.apellidos.toUpperCase()}`;
+        const montoCap = parseFloat(capitalPrestado);
 
-        const idCaja = (cred.forma_entrega || '').toLowerCase().includes('banco') ? 2 : 1;
-        const { data: caja } = await supa.from('cajas_capital').select('saldo_actual').eq('id', idCaja).single();
-        await supa.from('cajas_capital').update({ saldo_actual: parseFloat(caja.saldo_actual) + parseFloat(capitalPrestado) }).eq('id', idCaja);
+        if (cred.cobrador_id) {
+            const { data: perfCob, error: errCob } = await supa.from('personal').select('saldo_caja').eq('id', cred.cobrador_id).single();
+            if (errCob) throw errCob;
+            const saldoAntCob = parseFloat(perfCob.saldo_caja || 0);
+            const nuevoSaldoCob = Math.round((saldoAntCob + montoCap) * 100) / 100;
 
-        await supa.from('historial_capital').insert([{
-            caja_id: idCaja,
-            monto: capitalPrestado,
-            concepto: `🟢 REVERSIÓN: Anulación - ${codigoOficial} - ${nomComp} (Devolución de capital)`
-        }]);
+            await supa.from('personal').update({ saldo_caja: nuevoSaldoCob }).eq('id', cred.cobrador_id);
+            await supa.from('historial_caja_cobradores').insert([{
+                cobrador_id: cred.cobrador_id,
+                boveda: 'CAPITAL',
+                tipo: 'REVERSION_ANULACION_CREDITO',
+                naturaleza: 'INGRESO',
+                metodo_pago: 'EFECTIVO',
+                monto: montoCap,
+                saldo_anterior: saldoAntCob,
+                saldo_nuevo: nuevoSaldoCob,
+                concepto: `REVERSIÓN ANULACIÓN - ${codigoOficial} - ${nomComp}`,
+                realizado_por: 'GERENCIA (MÓVIL)'
+            }]);
+        } else {
+            const idCaja = cred.caja_id || ((cred.forma_entrega || '').toLowerCase().includes('banco') ? 2 : 1);
+            const { data: caja } = await supa.from('cajas_capital').select('saldo_actual').eq('id', idCaja).single();
+            await supa.from('cajas_capital').update({ saldo_actual: parseFloat(caja.saldo_actual) + montoCap }).eq('id', idCaja);
+
+            await supa.from('historial_capital').insert([{
+                caja_id: idCaja,
+                monto: montoCap,
+                concepto: `🟢 REVERSIÓN: Anulación - ${codigoOficial} - ${nomComp} (Devolución de capital)`
+            }]);
+        }
 
         await supa.from('creditos').update({ estado: 'inactivo' }).eq('id', idCredito);
 
-        // 📡 NOTIFICACIÓN UNIFICADA DE ANULACIÓN
-        const montoStr = parseFloat(capitalPrestado).toFixed(2);
+        const montoStr = montoCap.toFixed(2);
         const canalElegido = typeof window.elegirCanalComunicacionAlpha === 'function'
             ? await window.elegirCanalComunicacionAlpha({
                 titulo: 'Notificar Anulación de Crédito',
@@ -595,10 +873,8 @@ window.anularCreditoMovil = async function(idCredito, capitalPrestado) {
                 h = h % 12 || 12;
                 const fechaHoraTxt = `${dias[ahora.getDay()]} ${String(ahora.getDate()).padStart(2, '0')}/${meses[ahora.getMonth()]}/${ahora.getFullYear()} | ${String(h).padStart(2, '0')}:${m} ${ampm}`;
 
-                // 📲 Formato Compacto para SMS
                 const msjAnulacionSMS = `=== SISTEMA ALPHA ===\n${fechaHoraTxt}\n\n🆔 Ref: ${codigoSMS}\n👤 Cliente: ${nomComp}\n\nHola, tu credito ha sido ANULADO con exito.\n\n💰 Monto devuelto: $${montoStr}\n🔄 Modalidad: ${modalidad}\n\nEste es tu soporte oficial. ¡Gracias!\n🚫 POR FAVOR, NO RESPONDER A ESTE MENSAJE.`;
 
-                // 💬 Formato Ejecutivo para WhatsApp
                 const msjAnulacionWA = `🏛️ *SISTEMA ALPHA — ANULACIÓN DE CRÉDITO*\n📅 _${fechaHoraTxt}_\n━━━━━━━━━━━━━━━━━━━━\n🆔 *Ref:* \`${codigoSMS}\`\n👤 *Cliente:* ${nomComp}\n\n🚫 *COMPROBANTE OFICIAL DE ANULACIÓN*\nEstimado cliente, le confirmamos que su crédito ha sido *ANULADO* exitosamente en nuestro sistema:\n\n💸 *Monto Anulado:* ~$${montoStr}~\n🔄 *Modalidad:* ${modalidad}\n✅ *Estado Actual:* *ANULADO / SIN SALDO*\n━━━━━━━━━━━━━━━━━━━━\n🛡️ _Este mensaje es su respaldo oficial de anulación._\n🙏 ¡Gracias por su confianza!\n\n🚫 _Mensaje automático — Por favor no responder._`;
 
                 if (typeof window.enviarComunicacionAlpha === 'function') {
@@ -630,19 +906,27 @@ window.anularCreditoMovil = async function(idCredito, capitalPrestado) {
     }
 };
 
-// 9. REENVIAR VOUCHER (CENTRAL UNIFICADA ALPHA — CLON EXACTO DE PC)
+// 9. REENVIAR VOUCHER (AISLADO POR ROL + CENTRAL UNIFICADA ALPHA)
 window.reenviarVoucherMovil = async function(idCredito) {
     try {
         const supa = window.supabaseClient;
+        const sesion = obtenerSesionCreditosMovilAlpha();
+        const esCobrador = esCobradorCreditosMovilAlpha();
+
         const { data: credito, error: errCred } = await supa.from('creditos').select('*').eq('id', idCredito).single();
         if (errCred) throw errCred;
+
+        if (esCobrador && String(credito.cobrador_id) !== String(sesion.id)) {
+            alert("🔒 Acceso denegado: este crédito no pertenece a tu ruta.");
+            return;
+        }
 
         const { data: cliente, error: errCli } = await supa.from('clientes').select('*').eq('id', credito.cliente_id).single();
         if (errCli) throw errCli;
 
         const inicialN = cliente.nombres.charAt(0).toUpperCase();
         const inicialA = cliente.apellidos.charAt(0).toUpperCase();
-        const ultimos4 = cliente.cedula.slice(-4);
+        const ultimos4 = String(cliente.cedula || '0000').slice(-4);
         const codigoClienteBancario = `${inicialN}${inicialA}-${ultimos4}`;
 
         const { data: todosCreditos } = await supa
@@ -657,17 +941,15 @@ window.reenviarVoucherMovil = async function(idCredito) {
             if (index !== -1) numeroCredito = index + 1;
         }
 
-        const codigoCifrado = typeof cifrarNumeroCreditoMovil === 'function' ? cifrarNumeroCreditoMovil(numeroCredito).toUpperCase() : '?';
+        const codigoCifrado = cifrarCreMovilSeguro(numeroCredito);
         const codigoCreditoOficial = `${codigoClienteBancario} | CRE #${numeroCredito} [${codigoCifrado}]`;
         const codigoCreditoSMS = `${codigoClienteBancario} | CRE #${codigoCifrado}`;
         const nombreCompleto = `${cliente.nombres.toUpperCase()} ${cliente.apellidos.toUpperCase()}`;
 
-        // 1. Confirmar o editar teléfono destino
         const numeroEnvio = prompt(`📱 REENVÍO DE RESPALDO (${codigoCreditoOficial})\n\nTeléfono registrado:\nSi cambió de chip, pon el nuevo número aquí:`, cliente.whatsapp || "");
         if (!numeroEnvio || numeroEnvio.trim() === "") return;
         const numeroEnvioLimpio = numeroEnvio.trim();
 
-        // 🪟 2. ELEGIR CANAL ANTES DE COBRAR (Si cancela, no toca caja)
         const canalElegido = typeof window.elegirCanalComunicacionAlpha === 'function'
             ? await window.elegirCanalComunicacionAlpha({
                 titulo: `Reenviar Voucher — ${codigoCreditoSMS}`,
@@ -678,23 +960,25 @@ window.reenviarVoucherMovil = async function(idCredito) {
 
         if (canalElegido === 'ninguno') return;
 
-        // 3. Decisión de cobro de $0.50 o cortesía
-        const cobrar = confirm(`💰 TIPO DE REENVÍO\n\n¿Deseas cobrar los $0.50 de penalidad?\n\n🟢 ACEPTAR = Cobrar $0.50 (Perdió el chip)\n🔴 CANCELAR = Envío GRATIS (Fallo de internet)`);
-
+        // Solo Gerencia decide cobro de $0.50 en Caja Matriz
+        let cobrar = false;
         let etiquetaMensajeSMS = "";
-        if (cobrar) {
-            const { data: cajaData } = await supa.from('cajas_capital').select('saldo_actual').eq('id', 1).single();
-            const nuevoSaldoCaja = parseFloat(cajaData.saldo_actual) + 0.50;
-            await supa.from('cajas_capital').update({ saldo_actual: nuevoSaldoCaja }).eq('id', 1);
+        if (!esCobrador) {
+            cobrar = confirm(`💰 TIPO DE REENVÍO\n\n¿Deseas cobrar los $0.50 de penalidad?\n\n🟢 ACEPTAR = Cobrar $0.50 (Perdió el chip)\n🔴 CANCELAR = Envío GRATIS (Fallo de internet)`);
+            if (cobrar) {
+                const { data: cajaData } = await supa.from('cajas_capital').select('saldo_actual').eq('id', 1).single();
+                const nuevoSaldoCaja = parseFloat(cajaData.saldo_actual) + 0.50;
+                await supa.from('cajas_capital').update({ saldo_actual: nuevoSaldoCaja }).eq('id', 1);
 
-            await supa.from('historial_capital').insert([{
-                caja_id: 1,
-                monto: 0.50,
-                concepto: `🟢 INGRESO: Penalidad por reenvío de voucher - ${codigoCreditoOficial} - ${nombreCompleto}`
-            }]);
+                await supa.from('historial_capital').insert([{
+                    caja_id: 1,
+                    monto: 0.50,
+                    concepto: `🟢 INGRESO: Penalidad por reenvío de voucher - ${codigoCreditoOficial} - ${nombreCompleto}`
+                }]);
 
-            await window.cargarSaldosEnSelectorCreditoMovil();
-            etiquetaMensajeSMS = "[COPIA DE RESPALDO] val 0.50ctv\n";
+                await window.cargarSaldosEnSelectorCreditoMovil();
+                etiquetaMensajeSMS = "[COPIA DE RESPALDO] val 0.50ctv\n";
+            }
         }
 
         const modalidad = (credito.frecuencia_pago || "Fija").replace(/.*Cobro\s+/i, "").replace(/📅/g, "").trim();
@@ -702,7 +986,6 @@ window.reenviarVoucherMovil = async function(idCredito) {
         const dias = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
         const meses = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
 
-        // Fecha actual del reenvío
         const ahora = new Date();
         let horasA = ahora.getHours();
         const minutosA = String(ahora.getMinutes()).padStart(2, '0');
@@ -710,7 +993,6 @@ window.reenviarVoucherMovil = async function(idCredito) {
         horasA = String(horasA % 12 || 12).padStart(2, '0');
         const fechaHoraTxt = `${dias[ahora.getDay()]} ${String(ahora.getDate()).padStart(2, '0')}/${meses[ahora.getMonth()]}/${ahora.getFullYear()} | ${horasA}:${minutosA} ${ampmA}`;
 
-        // Fecha original de emisión con hora y segundos
         let fechaEmisionTexto = "N/A";
         if (credito.fecha_emision) {
             let fEmi = new Date(credito.fecha_emision);
@@ -727,7 +1009,6 @@ window.reenviarVoucherMovil = async function(idCredito) {
             }
         }
 
-        // Bloque de mora si aplica
         const moraExtra = parseFloat(credito.monto_mora) || 0;
         let bloqueMoraSMS = "";
         let bloqueMoraWA = "";
@@ -741,17 +1022,14 @@ window.reenviarVoucherMovil = async function(idCredito) {
         const cuotaStr = parseFloat(credito.valor_cuota || 0).toFixed(2);
         const totalStr = parseFloat(credito.total_pagar || 0).toFixed(2);
 
-        // 📲 Formato Compacto para SMS
         const msjReenvioSMS = `=== SISTEMA ALPHA ===\n${etiquetaMensajeSMS}${fechaHoraTxt}\n\n🆔 Ref: ${codigoCreditoSMS}\n👤 Cliente: ${nombreCompleto}\n📅 Emitido: ${fechaEmisionTexto}\n\nHola, aqui tienes el respaldo de tu credito.\n\n💰 Monto: $${capitalStr}\n💵 Cuota: $${cuotaStr}\n🔄 Modalidad: ${modalidad}\n📊 Total: $${totalStr}\n🔢 Nro Cuotas: ${credito.num_cuotas}${bloqueMoraSMS}\n\nConserva este msj. ¡Gracias!\n🚫 POR FAVOR, NO RESPONDER A ESTE MENSAJE.`;
 
-        // 💬 Formato Ejecutivo para WhatsApp
         const notaCostoWA = cobrar
             ? `💰 *Recargo por reenvío:* $0.50`
             : `🎁 *Envío de cortesía:* Sin costo`;
 
         const msjReenvioWA = `🏛️ *SISTEMA ALPHA — COPIA DE CONTRATO*\n📅 _Reemitido: ${fechaHoraTxt}_\n━━━━━━━━━━━━━━━━━━━━\n🆔 *Ref:* \`${codigoCreditoSMS}\`\n👤 *Cliente:* ${nombreCompleto}\n🗓️ *Emitido:* ${fechaEmisionTexto}\n\n📄 *RESPALDO OFICIAL DE SU CRÉDITO*\nEstimado cliente, aquí tiene la copia oficial de las condiciones de su crédito:\n\n💰 *Capital:* *$${capitalStr}*\n💵 *Valor de Cuota:* *$${cuotaStr}*\n🔄 *Modalidad:* ${modalidad}\n📊 *Total Contrato:* *$${totalStr}*\n🔢 *N° de Cuotas:* ${credito.num_cuotas}${bloqueMoraWA}\n\n${notaCostoWA}\n━━━━━━━━━━━━━━━━━━━━\n📌 _Conserve este comprobante digital para su control._\n🙏 ¡Gracias por su confianza!\n\n🚫 _Mensaje automático — Por favor no responder._`;
 
-        // 🚀 Despacho unificado por la Central Alpha
         const estadoCobro = cobrar ? "COBRADO $0.50" : "GRATIS";
 
         if (typeof window.enviarComunicacionAlpha === 'function') {

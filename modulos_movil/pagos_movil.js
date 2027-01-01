@@ -3178,3 +3178,478 @@ async function encolarWhatsAppBotMovil(supa, telefono, mensaje, imagenBase64 = n
         alert('⚠️ No se pudo encolar el WhatsApp: ' + error.message);
     }
 }
+
+// =========================================================================
+// 🛡️ BLINDAJE AUTOMÁTICO POR ROL Y CAJA (COBRADORES / GERENCIA)
+// Pegar al final de modulos_movil/pagos_movil.js
+// =========================================================================
+(function() {
+    function obtenerSesionPagosMovil() {
+        if (window.sesionAlpha) return window.sesionAlpha;
+        try {
+            const raw = sessionStorage.getItem('alpha_sesion_activa');
+            if (raw) {
+                window.sesionAlpha = JSON.parse(raw);
+                return window.sesionAlpha;
+            }
+        } catch (e) {}
+        return null;
+    }
+
+    function esCobradorPagosMovil() {
+        const s = obtenerSesionPagosMovil();
+        return !!(s && s.rol === 'cobrador' && s.id);
+    }
+
+    function nombreOperadorPagosMovil() {
+        const s = obtenerSesionPagosMovil();
+        if (s && s.rol === 'cobrador') {
+            return `${s.nombres || ''} ${s.apellidos || ''}`.trim() || s.usuario || 'Cobrador';
+        }
+        return 'Administrador (Móvil)';
+    }
+
+    // 1. LISTA DE CLIENTES AISLADA POR GAVETA
+    window.cargarListaClientesMovil = async function() {
+        const dropdown = document.getElementById('selector-cliente-recaudacion');
+        const sectorSeleccionado = document.getElementById('filtro-sector-recaudacion')?.value || '';
+        if (!dropdown) return;
+        dropdown.innerHTML = '<option value="">⏳ Conectando...</option>';
+
+        try {
+            const supa = await esperarSupabase();
+            if (!supa) { dropdown.innerHTML = '<option value="">-- Sin conexión --</option>'; return; }
+
+            const sesion = obtenerSesionPagosMovil();
+            const esCob = esCobradorPagosMovil();
+
+            let q = supa
+                .from('creditos')
+                .select('cobrador_id, clientes(nombres, apellidos, cedula, sector)')
+                .in('estado', ['activo', 'congelado']);
+
+            q = esCob ? q.eq('cobrador_id', sesion.id) : q.is('cobrador_id', null);
+
+            const { data: creditos, error } = await q;
+            if (error) throw error;
+
+            const clientesUnicos = new Map();
+            (creditos || []).forEach(c => {
+                const cli = c.clientes || {};
+                const sectorCliente = cli.sector || '';
+                if (!sectorSeleccionado || sectorCliente.includes(sectorSeleccionado)) {
+                    const nombreCompleto = `${cli.nombres || ''} ${cli.apellidos || ''}`.trim().toUpperCase();
+                    const cedula = cli.cedula || 'S/N';
+                    if (nombreCompleto && !clientesUnicos.has(cedula)) {
+                        clientesUnicos.set(cedula, { nombre: nombreCompleto, cedula });
+                    }
+                }
+            });
+
+            dropdown.innerHTML = '<option value="">-- Seleccione Cliente --</option>';
+            if (clientesUnicos.size === 0) {
+                dropdown.innerHTML = esCob
+                    ? '<option value="">🏍️ Sin clientes activos en tu ruta</option>'
+                    : '<option value="">🚫 Sin clientes</option>';
+                return;
+            }
+
+            Array.from(clientesUnicos.values())
+                .sort((a, b) => a.nombre.localeCompare(b.nombre))
+                .forEach(cli => {
+                    const opt = document.createElement('option');
+                    opt.value = cli.cedula;
+                    opt.text = cli.nombre;
+                    dropdown.appendChild(opt);
+                });
+        } catch (err) {
+            dropdown.innerHTML = '<option value="">⚠️ Error de red</option>';
+        }
+    };
+
+    // 2. BUSCAR CRÉDITO AISLADO POR GAVETA
+    window.buscarCreditoMovil = async function() {
+        limpiarSeleccionAnteriorMovil();
+        const busqueda = document.getElementById('selector-cliente-recaudacion')?.value.trim();
+        if (!busqueda) { alert("⚠️ Selecciona un cliente."); return; }
+        const supa = await esperarSupabase();
+        if (!supa) return;
+
+        try {
+            const sesion = obtenerSesionPagosMovil();
+            const esCob = esCobradorPagosMovil();
+
+            let q = supa
+                .from('creditos')
+                .select('id, cobrador_id, numero_credito_ruta, monto_capital, total_pagar, monto_mora, valor_cuota, frecuencia_pago, estado, fecha_emision, fecha_vencimiento_actual, cliente_id, num_cuotas, clientes(nombres, apellidos, cedula, whatsapp)')
+                .in('estado', ['activo', 'congelado']);
+
+            q = esCob ? q.eq('cobrador_id', sesion.id) : q.is('cobrador_id', null);
+
+            const { data: creditos, error } = await q;
+            if (error) throw error;
+
+            const creditosDelCliente = (creditos || []).filter(c => (c.clientes?.cedula || '').trim() === busqueda);
+            if (creditosDelCliente.length === 0) {
+                alert("🔍 No hay crédito ACTIVO para este cliente en esta cartera.");
+                return;
+            }
+
+            const idDelCliente = creditosDelCliente[0].cliente_id;
+            const { data: todosCreditosCliente } = await supa.from('creditos').select('id').eq('cliente_id', idDelCliente).order('id', { ascending: true });
+            const idsActivos = creditosDelCliente.map(c => c.id);
+            const { data: pagosCliente } = await supa.from('historial_pagos').select('id_credito, abono_total, monto_interes, fecha_pago').in('id_credito', idsActivos);
+            const { data: morasCliente } = await supa.from('historial_moras').select('credito_id, tipo_accion').in('credito_id', idsActivos).order('id', { ascending: true });
+
+            window.listaCreditosActivosCliente = creditosDelCliente;
+            windowPagosGlobal = pagosCliente || [];
+
+            if (creditosDelCliente.length === 1) {
+                cargarEstadoCuentaCreditoMovil(creditosDelCliente[0].id);
+            } else {
+                const selectMulti = document.getElementById('selector-multicredito');
+                selectMulti.innerHTML = '<option value="">-- Seleccione el crédito --</option>';
+
+                creditosDelCliente.forEach(c => {
+                    const numeroCredito = todosCreditosCliente ? (todosCreditosCliente.findIndex(tc => tc.id === c.id) + 1) : 1;
+                    const codigoCifrado = cifrarNumeroCreditoMovil(numeroCredito);
+                    const totalPagado = windowPagosGlobal.filter(p => p.id_credito === c.id).reduce((s, p) => s + parseFloat(p.abono_total || 0), 0);
+                    const moraCredito = parseFloat(c.monto_mora) || 0;
+                    const saldoNeto = Math.max(0, (parseFloat(c.total_pagar) || 0) - totalPagado);
+                    const deudaTotalConMora = Math.max(0, ((parseFloat(c.total_pagar) || 0) + moraCredito) - totalPagado);
+                    const textoMoraExtra = moraCredito > 0 ? ` | 🚨 Mora $${moraCredito.toFixed(0)} | 👉 Deuda Total: $${deudaTotalConMora.toFixed(2)}` : '';
+
+                    let etiquetaAccion = '';
+                    if (morasCliente) {
+                        const mCred = morasCliente.filter(m => m.credito_id === c.id);
+                        if (mCred.length > 0) {
+                            const ult = mCred[mCred.length - 1].tipo_accion || '';
+                            if (ult.includes('Refinanciamiento') || ult.includes('Renovación')) etiquetaAccion = ' | 🔄 RENOVADO';
+                            else if (ult.includes('Perdón')) etiquetaAccion = ' | 🛡️ PERDONADO';
+                        }
+                    }
+
+                    const alertaCongelado = c.estado === 'congelado' ? ' [🧊 CONGELADO]' : '';
+                    const f = new Date(c.fecha_emision);
+                    const meses = ['ene','feb','mar','abr','may','jun','jul','ago','sep','oct','nov','dic'];
+                    const fechaTxtCorta = `${f.getDate()}/${meses[f.getMonth()]}/${f.getFullYear()}`;
+                    const fP = (c.frecuencia_pago || '').toUpperCase();
+                    const letraF = fP.includes('DIARIO') ? 'D' : fP.includes('SEMANAL') ? 'S' : fP.includes('QUINCENAL') ? 'Q' : fP.includes('MENSUAL') ? 'M' : '-';
+                    let valorC = c.valor_cuota ? parseFloat(c.valor_cuota).toFixed(2) : '0.00';
+                    if (valorC.endsWith('.00')) valorC = parseInt(valorC);
+                    const pagadasVisual = Math.max(0, (parseInt(c.num_cuotas) || 1) - Math.ceil(saldoNeto / parseFloat(c.valor_cuota || 1)));
+                    const idVisible = (c.cobrador_id && c.numero_credito_ruta) ? c.numero_credito_ruta : c.id;
+
+                    const textoOpcion = `CRÉDITO #${idVisible} | CRE #${numeroCredito} [${codigoCifrado}][${letraF}][C${valorC}][P${pagadasVisual}] | Emitido: ${fechaTxtCorta} | Total: $${parseFloat(c.total_pagar).toFixed(2)} ➡️ Saldo: $${saldoNeto.toFixed(2)}${textoMoraExtra}${etiquetaAccion}${alertaCongelado}`;
+                    selectMulti.innerHTML += `<option value="${c.id}">${textoOpcion}</option>`;
+                });
+
+                const badgeMulti = document.getElementById('contador-multicredito');
+                if (badgeMulti) badgeMulti.innerText = `💳 Activos: ${creditosDelCliente.length}`;
+                document.getElementById('recaudacion-espera-msg').style.display = 'none';
+                document.getElementById('panel-recaudacion-activo').style.display = 'none';
+                document.getElementById('contenedor-multicredito').style.display = 'block';
+            }
+        } catch (err) {
+            alert("❌ Error: " + err.message);
+        }
+    };
+
+    // 3. PROCESAR COBRO CON AISLAMIENTO CONTABLE (OPCIÓN A)
+    window.procesarCobroOficial = async function() {
+        const r2 = (v) => Math.round((parseFloat(v) || 0) * 100) / 100;
+        const sesion = obtenerSesionPagosMovil();
+        const esCob = esCobradorPagosMovil();
+        const nombreOperador = nombreOperadorPagosMovil();
+
+        const montoInput = r2(document.getElementById('monto-cobro-input').value);
+        const metodoPago = document.getElementById('metodo-pago-seleccionado').value;
+        const detallesBanco = document.getElementById('input-detalles-banco').value.trim();
+
+        if (isNaN(montoInput) || montoInput <= 0 || !window.creditoSeleccionadoCobro) {
+            alert("⚠️ Por favor introduce un monto de abono válido.");
+            return;
+        }
+        if (metodoPago === 'transferencia' && detallesBanco === '') {
+            alert("⚠️ Seleccionaste Transferencia. Por favor ingresa los datos del banco o comprobante.");
+            return;
+        }
+
+        const moraExtra = parseFloat(window.creditoSeleccionadoCobro.monto_mora) || 0;
+        const saldoRealTotal = (typeof window.creditoSeleccionadoCobro.saldoRealConMora === 'number' && !isNaN(window.creditoSeleccionadoCobro.saldoRealConMora))
+            ? window.creditoSeleccionadoCobro.saldoRealConMora
+            : Math.max(0, r2(parseFloat(window.creditoSeleccionadoCobro.saldoNeto || 0) + moraExtra));
+
+        if (montoInput > saldoRealTotal) {
+            alert(`⚠️ El abono no puede ser mayor al saldo pendiente actual ($${saldoRealTotal.toFixed(2)}).`);
+            return;
+        }
+
+        if (!confirm(`¿Estás seguro de registrar un cobro de $${montoInput.toFixed(2)} en ${metodoPago.toUpperCase()}?`)) return;
+
+        const cliModal = window.creditoSeleccionadoCobro.clientes || {};
+        const nombreModal = `${cliModal.nombres || ''} ${cliModal.apellidos || ''}`.trim().toUpperCase();
+        const canalElegido = typeof window.elegirCanalComunicacionAlpha === 'function'
+            ? await window.elegirCanalComunicacionAlpha({
+                titulo: '¿Cómo deseas enviar el comprobante?',
+                subtitulo: `👤 ${nombreModal} • Abono $${montoInput.toFixed(2)}`,
+                conImagen: true
+            })
+            : 'ninguno';
+        const enviarWhatsApp = (canalElegido === 'whatsapp' || canalElegido === 'ambos');
+        const enviarSMS = (canalElegido === 'sms' || canalElegido === 'ambos');
+
+        const supa = await esperarSupabase();
+
+        try {
+            const [resCredFresco, resPagosExistentes] = await Promise.all([
+                supa.from('creditos')
+                    .select('cobrador_id, total_pagar, monto_capital, monto_mora, num_cuotas, valor_cuota')
+                    .eq('id', window.creditoSeleccionadoCobro.id)
+                    .single(),
+                supa.from('historial_pagos')
+                    .select('id, abono_total, monto_interes')
+                    .eq('id_credito', window.creditoSeleccionadoCobro.id)
+            ]);
+
+            const credFresco = resCredFresco.data || window.creditoSeleccionadoCobro;
+            if (esCob && String(credFresco.cobrador_id) !== String(sesion.id)) {
+                alert("🔒 Acceso denegado: este crédito no pertenece a tu ruta.");
+                return;
+            }
+
+            const pagosExistentes = resPagosExistentes.data || [];
+            let totalAbonadoPrevio = 0, interesYaPagadoReal = 0;
+            pagosExistentes.forEach(p => {
+                totalAbonadoPrevio += parseFloat(p.abono_total || 0);
+                interesYaPagadoReal += parseFloat(p.monto_interes || 0);
+            });
+            const numeroNuevoPago = pagosExistentes.length + 1;
+
+            const totalPagarReal = parseFloat(credFresco.total_pagar || 0);
+            const montoCapitalReal = parseFloat(credFresco.monto_capital || 0);
+            const moraRealBD = parseFloat(credFresco.monto_mora || 0);
+            const saldoAntesDelPago = Math.max(0, r2((totalPagarReal + moraRealBD) - totalAbonadoPrevio));
+
+            if (montoInput > saldoAntesDelPago) {
+                alert(`⚠️ El abono ($${montoInput.toFixed(2)}) supera el saldo pendiente real ($${saldoAntesDelPago.toFixed(2)}).`);
+                return;
+            }
+
+            const interesPactadoReal = r2(totalPagarReal - montoCapitalReal);
+            const interesFaltante = r2((interesPactadoReal + moraRealBD) - interesYaPagadoReal);
+            let finalInteres = 0, finalCapital = 0;
+
+            if (interesFaltante > 0) {
+                if (montoInput <= interesFaltante) finalInteres = montoInput;
+                else { finalInteres = interesFaltante; finalCapital = r2(montoInput - interesFaltante); }
+            } else {
+                finalCapital = montoInput;
+            }
+
+            const { error: errHistorial } = await supa.from('historial_pagos').insert([{
+                id_credito: window.creditoSeleccionadoCobro.id,
+                cobrador_id: esCob ? sesion.id : (credFresco.cobrador_id ?? null),
+                abono_total: montoInput,
+                monto_interes: finalInteres,
+                monto_capital: finalCapital,
+                forma_pago: metodoPago,
+                detalles_banco: detallesBanco,
+                fecha_pago: new Date().toISOString(),
+                numero_pago: numeroNuevoPago
+            }]);
+            if (errHistorial) throw errHistorial;
+
+            let creTextLog = 'CRE #?';
+            const lblRefLog = document.getElementById('lbl-recaudacion-ref');
+            if (lblRefLog && lblRefLog.innerText) {
+                const matchL = lblRefLog.innerText.match(/CRE\s*#[^|]+/);
+                if (matchL) {
+                    const mBr = matchL[0].trim().match(/\[.*?\]/);
+                    creTextLog = mBr ? `CRE #${mBr[0]}` : matchL[0].trim();
+                }
+            }
+
+            // ENRUTAMIENTO CONTABLE OPCIÓN A
+            if (esCob) {
+                if (metodoPago === 'efectivo') {
+                    const { data: perfCob, error: errPerf } = await supa
+                        .from('personal')
+                        .select('saldo_caja, saldo_interes')
+                        .eq('id', sesion.id)
+                        .single();
+                    if (errPerf) throw errPerf;
+
+                    const capAnt = r2(perfCob.saldo_caja || 0);
+                    const intAnt = r2(perfCob.saldo_interes || 0);
+                    const capNuevo = r2(capAnt + finalCapital);
+                    const intNuevo = r2(intAnt + finalInteres);
+
+                    const { error: errUpdCob } = await supa
+                        .from('personal')
+                        .update({ saldo_caja: capNuevo, saldo_interes: intNuevo })
+                        .eq('id', sesion.id);
+                    if (errUpdCob) throw errUpdCob;
+
+                    const movs = [];
+                    if (finalCapital > 0) {
+                        movs.push({
+                            cobrador_id: sesion.id, boveda: 'CAPITAL', tipo: 'COBRO_CAPITAL',
+                            naturaleza: 'INGRESO', metodo_pago: 'EFECTIVO', monto: finalCapital,
+                            saldo_anterior: capAnt, saldo_nuevo: capNuevo,
+                            concepto: `RECUPERACIÓN: ABONO #${numeroNuevoPago} | ${creTextLog} | ${nombreModal}`,
+                            realizado_por: nombreOperador
+                        });
+                    }
+                    if (finalInteres > 0) {
+                        movs.push({
+                            cobrador_id: sesion.id, boveda: 'INTERES', tipo: 'COBRO_INTERES',
+                            naturaleza: 'INGRESO', metodo_pago: 'EFECTIVO', monto: finalInteres,
+                            saldo_anterior: intAnt, saldo_nuevo: intNuevo,
+                            concepto: `INTERÉS COBRADO: ABONO #${numeroNuevoPago} | ${creTextLog} | ${nombreModal}`,
+                            realizado_por: nombreOperador
+                        });
+                    }
+                    if (movs.length > 0) await supa.from('historial_caja_cobradores').insert(movs);
+                } else if (finalCapital > 0) {
+                    const { data: cajasBanco } = await supa.from('cajas_capital').select('id, saldo_actual').eq('tipo', 'banco').order('id', { ascending: true }).limit(1);
+                    if (cajasBanco && cajasBanco.length > 0) {
+                        await supa.from('cajas_capital').update({ saldo_actual: r2(parseFloat(cajasBanco[0].saldo_actual || 0) + finalCapital) }).eq('id', cajasBanco[0].id);
+                        await supa.from('historial_capital').insert([{
+                            caja_id: cajasBanco[0].id,
+                            monto: finalCapital,
+                            concepto: `TRANSF. RUTA (${nombreOperador.toUpperCase()}) | ABONO #${numeroNuevoPago} | ${creTextLog} | ${detallesBanco} | ${nombreModal}`
+                        }]);
+                    }
+                }
+                if (typeof window.cargarSaldoCobradorMovil === 'function') window.cargarSaldoCobradorMovil();
+            } else if (finalCapital > 0) {
+                const tipoCaja = metodoPago === 'transferencia' ? 'banco' : 'efectivo';
+                const { data: cajasTarget } = await supa.from('cajas_capital').select('id, saldo_actual').eq('tipo', tipoCaja).order('id', { ascending: true }).limit(1);
+                if (cajasTarget && cajasTarget.length > 0) {
+                    await supa.from('cajas_capital').update({ saldo_actual: r2(parseFloat(cajasTarget[0].saldo_actual || 0) + finalCapital) }).eq('id', cajasTarget[0].id);
+                    await supa.from('historial_capital').insert([{
+                        caja_id: cajasTarget[0].id,
+                        monto: finalCapital,
+                        concepto: `RECUPERACIÓN: ABONO #${numeroNuevoPago} | ${creTextLog} | ${nombreModal}`
+                    }]);
+                }
+            }
+
+            const nuevoSaldo = Math.max(0, r2((totalPagarReal + moraRealBD) - (totalAbonadoPrevio + montoInput)));
+            const esCancelacionTotal = nuevoSaldo <= 0;
+            window.creditoSeleccionadoCobro.saldoRealConMora = nuevoSaldo;
+
+            if (esCancelacionTotal) {
+                await supa.from('creditos').update({ estado: 'finalizado', acuerdo_pago: '', saldo_pendiente: 0 }).eq('id', window.creditoSeleccionadoCobro.id);
+            } else {
+                await supa.from('creditos').update({ saldo_pendiente: nuevoSaldo }).eq('id', window.creditoSeleccionadoCobro.id);
+            }
+
+            if (enviarSMS || enviarWhatsApp) {
+                const cli = window.creditoSeleccionadoCobro.clientes || {};
+                let numeroCliente = cli.whatsapp;
+                if (!numeroCliente) {
+                    const { data: infoDB } = await supa.from('clientes').select('whatsapp').eq('id', window.creditoSeleccionadoCobro.cliente_id).single();
+                    if (infoDB && infoDB.whatsapp) numeroCliente = infoDB.whatsapp;
+                }
+                const iN = (cli.nombres || '').trim().charAt(0);
+                const iA = (cli.apellidos || '').trim().charAt(0);
+                const u4 = (cli.cedula || '').trim().slice(-4);
+                const refFinal = `${iN}${iA}-${u4}`.toUpperCase();
+
+                const ahora = new Date();
+                const dias = ['Domingo','Lunes','Martes','Miércoles','Jueves','Viernes','Sábado'];
+                const meses = ['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'];
+                let horas = ahora.getHours();
+                const ampm = horas >= 12 ? 'p.m.' : 'a.m.';
+                horas = horas % 12 || 12;
+                const fechaHoraComprobante = `${dias[ahora.getDay()]} ${String(ahora.getDate()).padStart(2,'0')}/${meses[ahora.getMonth()]}/${String(ahora.getFullYear()).slice(-2)} | ${String(horas).padStart(2,'0')}:${String(ahora.getMinutes()).padStart(2,'0')} ${ampm}`;
+
+                const cuotasTotales = parseInt(credFresco.num_cuotas || window.creditoSeleccionadoCobro.num_cuotas) || 1;
+                const valorDeCuota = parseFloat(credFresco.valor_cuota || window.creditoSeleccionadoCobro.valor_cuota) || 1;
+                const cuotasPendientes = Math.min(cuotasTotales, Math.max(0, Math.ceil(nuevoSaldo / valorDeCuota)));
+                let infoMetodo = `💳 Método: ${metodoPago.toUpperCase()}`;
+                if (metodoPago === 'transferencia' && detallesBanco) infoMetodo += `\n🏦 Banco: ${detallesBanco}`;
+                const lineaCob = esCob ? `\n🏍️ Asesor: ${nombreOperador}` : '';
+
+                const msjSalida = esCancelacionTotal
+                    ? `=== SISTEMA ALPHA ===\n${fechaHoraComprobante}\n\n🆔 Ref: ${refFinal} | ${creTextLog}\n👤 Cliente: ${nombreModal}${lineaCob}\n\n🎉 ¡CONTRATO CANCELADO AL 100%! 🎉\n\n✅ Pago de Cierre: #${numeroNuevoPago}\n💰 Monto Recibido: $${montoInput.toFixed(2)}\n📉 Saldo Pendiente: $0.00\n${infoMetodo}\n\n🚫 POR FAVOR, NO RESPONDER A ESTE MENSAJE.`
+                    : `=== SISTEMA ALPHA ===\n${fechaHoraComprobante}\n\n🆔 Ref: ${refFinal} | ${creTextLog}\n👤 Cliente: ${nombreModal}${lineaCob}\n\nHola, aquí tienes el respaldo de tu abono.\n\n✅ Pago: #${numeroNuevoPago}\n💰 Monto: $${montoInput.toFixed(2)}\n📉 Saldo: $${nuevoSaldo.toFixed(2)}\n🔢 Cuotas: ${cuotasPendientes}/${cuotasTotales}\n${infoMetodo}\n\nConserva este msj. ¡Gracias!\n🚫 POR FAVOR, NO RESPONDER A ESTE MENSAJE.`;
+
+                let imgBase64 = null, pieFoto = '';
+                if (enviarWhatsApp) {
+                    imgBase64 = generarImagenComprobanteAlphaMovil({
+                        numeroPago: numeroNuevoPago, refFinal, creText: creTextLog, fechaHora: fechaHoraComprobante,
+                        cliente: nombreModal, monto: montoInput, saldo: nuevoSaldo, cuotasPendientes, cuotasTotales,
+                        metodo: metodoPago, detallesBanco: metodoPago === 'transferencia' ? detallesBanco : '', esCancelacionTotal
+                    });
+                    pieFoto = esCancelacionTotal
+                        ? `🎉 ¡Felicidades ${cli.nombres}! Tu crédito ha sido cancelado al 100%.`
+                        : `✅ Hola ${cli.nombres}, aquí tienes el comprobante de tu Pago #${numeroNuevoPago}.`;
+                }
+
+                await window.enviarComunicacionAlpha({
+                    canal: canalElegido, telefono: numeroCliente, nombreCliente: nombreModal,
+                    mensajeSMS: msjSalida, mensajeWA: pieFoto, imagenBase64: imgBase64,
+                    copiaGerenteSMS: true,
+                    etiquetaCopiaGerente: esCancelacionTotal ? '[COPIA LIQUIDACIÓN]' : '[COPIA NUEVO ABONO]'
+                });
+            } else if (typeof window.mostrarToastAlpha === 'function') {
+                window.mostrarToastAlpha('✅ ¡Pago registrado correctamente!', 'ok');
+            } else {
+                alert("✅ ¡Pago registrado correctamente!");
+            }
+
+            document.getElementById('monto-cobro-input').value = '';
+            if (document.getElementById('select-banco')) document.getElementById('select-banco').value = '';
+            if (document.getElementById('input-referencia')) document.getElementById('input-referencia').value = '';
+            if (document.getElementById('input-detalles-banco')) document.getElementById('input-detalles-banco').value = '';
+            if (typeof cambiarMetodoPago === 'function') cambiarMetodoPago('efectivo');
+
+            if (esCancelacionTotal) {
+                limpiarSeleccionAnteriorMovil();
+                await cargarListaClientesMovil();
+            } else {
+                await cargarEstadoCuentaCreditoMovil(window.creditoSeleccionadoCobro.id);
+            }
+        } catch (err) {
+            alert("❌ Error crítico al registrar abono: " + err.message);
+        }
+    };
+
+    // 4. BLOQUEAR EDITAR / ELIMINAR ABONOS PARA COBRADORES
+    const prevRenderAbonos = window.renderizarAbonosPaginadosMovil;
+    if (typeof prevRenderAbonos === 'function') {
+        window.renderizarAbonosPaginadosMovil = function() {
+            prevRenderAbonos.apply(this, arguments);
+            if (esCobradorPagosMovil()) {
+                document.querySelectorAll('#lista-historial-abonos button[onclick^="editarAbono"], #lista-historial-abonos button[onclick^="eliminarAbono"]').forEach(b => b.remove());
+            }
+        };
+    }
+
+    const prevEditarAbono = window.editarAbono;
+    window.editarAbono = async function() {
+        if (esCobradorPagosMovil()) { alert("🔒 Solo Gerencia tiene permiso para editar abonos."); return; }
+        return prevEditarAbono.apply(this, arguments);
+    };
+
+    const prevEliminarAbono = window.eliminarAbono;
+    window.eliminarAbono = async function() {
+        if (esCobradorPagosMovil()) { alert("🔒 Solo Gerencia tiene permiso para eliminar abonos."); return; }
+        return prevEliminarAbono.apply(this, arguments);
+    };
+
+    // 5. CERRAR SESIÓN LIMPIO (BORRA SESSIONSTORAGE + SUPABASE)
+    window.cerrarSesion = async function() {
+        if (!confirm("¿Seguro que desea cerrar sesión en este dispositivo?")) return;
+        window.sesionAlpha = null;
+        sessionStorage.removeItem('alpha_sesion_activa');
+        try {
+            const supa = await esperarSupabase();
+            if (supa?.auth) await supa.auth.signOut();
+        } catch (e) {}
+        window.location.replace('index.html');
+    };
+})();
