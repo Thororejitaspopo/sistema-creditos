@@ -257,6 +257,14 @@ window.iniciarSesionAlpha = async function() {
         window.sesionAlpha = sesionPersonal;
         sessionStorage.setItem('alpha_sesion_activa', JSON.stringify(sesionPersonal));
 
+        const uaMovil = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile/i.test(navigator.userAgent || '');
+        if (uaMovil || window.innerWidth <= 600) {
+            redirigiendo = true;
+            if (btnAutenticar) btnAutenticar.innerText = '🚀 ABRIENDO APP MÓVIL...';
+            window.location.replace('movil.html');
+            return;
+        }
+
         aplicarPermisosInterfazAlpha(sesionPersonal);
         desbloquearPantallaPrincipalAlpha();
         await cargarDashboardAisladoPorRol(sesionPersonal);

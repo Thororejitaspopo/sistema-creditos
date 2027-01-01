@@ -3,15 +3,15 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <meta name="theme-color" content="#0284c7"> <!-- Color de la barra del celular -->
+    <meta name="theme-color" content="#0284c7">
     <title>SISTEMA ALPHA V6 - App Móvil</title>
-    
+
     <style>
         /* 1. RESET Y VARIABLES CORPORATIVAS */
         :root {
-            --primario: #0284c7; /* Azul Alpha */
+            --primario: #0284c7;
             --secundario: #0f172a;
-            --fondo: #f1f5f9; /* Gris claro tipo app bancaria */
+            --fondo: #f1f5f9;
             --tarjeta: #ffffff;
             --texto-oscuro: #1e293b;
             --texto-claro: #64748b;
@@ -24,7 +24,11 @@
             font-family: 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
             color: var(--texto-oscuro);
             -webkit-tap-highlight-color: transparent;
-            padding-bottom: 80px; /* Espacio para la barra inferior */
+            padding-bottom: 80px;
+        }
+
+        .oculto-rol-movil {
+            display: none !important;
         }
 
         /* 2. CABECERA CORPORATIVA (HEADER) */
@@ -51,6 +55,23 @@
             color: #bae6fd;
         }
 
+        .header-acciones {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .btn-salir-movil {
+            background: rgba(239, 68, 68, 0.9);
+            color: white;
+            border: 1px solid rgba(255, 255, 255, 0.25);
+            padding: 6px 11px;
+            border-radius: 20px;
+            font-size: 11px;
+            font-weight: 800;
+            cursor: pointer;
+        }
+
         .user-greeting {
             font-size: 22px;
             font-weight: bold;
@@ -74,20 +95,30 @@
             display: flex;
             justify-content: space-between;
             align-items: center;
+            gap: 10px;
         }
 
         .dash-info h3 {
             margin: 0;
-            font-size: 13px;
+            font-size: 12px;
             color: var(--texto-claro);
             text-transform: uppercase;
+            letter-spacing: 0.4px;
         }
 
         .dash-info .monto {
             font-size: 24px;
             font-weight: 900;
             color: var(--texto-oscuro);
-            margin: 5px 0;
+            margin: 5px 0 0 0;
+        }
+
+        .dash-subinfo {
+            font-size: 11px;
+            font-weight: 700;
+            color: #b45309;
+            margin-top: 4px;
+            display: none;
         }
 
         .btn-matriz {
@@ -103,6 +134,7 @@
             display: flex;
             align-items: center;
             gap: 5px;
+            white-space: nowrap;
         }
 
         /* 4. CUADRÍCULA DE OPERACIONES (GRID) */
@@ -228,7 +260,8 @@
             display: block;
             margin-bottom: 4px;
         }
-   </style>
+    </style>
+
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.28/jspdf.plugin.autotable.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
@@ -237,7 +270,7 @@
     <script type="text/javascript" src="https://cdn.jsdelivr.net/npm/@emailjs/browser@3/dist/email.min.js"></script>
     <script type="text/javascript">
        (function(){
-          emailjs.init("jgQsMzxhzUYqDl82S"); 
+          emailjs.init("jgQsMzxhzUYqDl82S");
        })();
     </script>
 </head>
@@ -250,173 +283,330 @@
     <header class="app-header">
         <div class="header-top">
             <span class="brand">ALPHA CORP</span>
-            <span style="font-size: 20px;">🔔</span>
+            <div class="header-acciones">
+                <span style="font-size: 20px;">🔔</span>
+                <button type="button" class="btn-salir-movil" onclick="cerrarSesionMovilAlpha()">🚪 Salir</button>
+            </div>
         </div>
-        <h1 class="user-greeting">Hola, Antonio</h1>
-        <div class="user-role">Director de Operaciones</div>
+        <h1 class="user-greeting" id="movil-user-greeting">Hola, Antonio</h1>
+        <div class="user-role" id="movil-user-role">Director de Operaciones</div>
     </header>
 
     <!-- TARJETA DASHBOARD SUPERIOR -->
     <div class="dashboard-card">
         <div class="dash-info">
-            <h3>Ruta Activa</h3>
-            <div class="monto">Operaciones</div>
+            <h3 id="movil-dash-titulo">Ruta Activa</h3>
+            <div class="monto" id="movil-dash-monto">Operaciones</div>
+            <div class="dash-subinfo" id="movil-dash-subinfo"></div>
         </div>
-        <button class="btn-matriz" onclick="abrirModulo('matriz')">
+        <button class="btn-matriz" id="movil-btn-accion-dash" onclick="abrirModulo('matriz')">
             ⚡ Matriz
         </button>
     </div>
 
     <!-- CUADRÍCULA DE ACCIÓN RÁPIDA -->
-    <div class="seccion-titulo">Accesos Rápidos</div>
-    <div class="grid-operaciones">
-        <div class="tarjeta-btn" onclick="abrirModulo('pago')">
+    <div class="seccion-titulo" id="sec-titulo-rapidos">Accesos Rápidos</div>
+    <div class="grid-operaciones" id="sec-grid-rapidos">
+        <div class="tarjeta-btn" data-mod-movil="pago" onclick="abrirModulo('pago')">
             <span class="icono-grande">📄</span>
             <span class="texto-btn">Registrar Pago</span>
         </div>
-        <div class="tarjeta-btn" onclick="abrirModulo('credito')">
+        <div class="tarjeta-btn" data-mod-movil="credito" onclick="abrirModulo('credito')">
             <span class="icono-grande">💳</span>
             <span class="texto-btn">Crear Crédito</span>
         </div>
-        <div class="tarjeta-btn" onclick="abrirModulo('clientes')">
+        <div class="tarjeta-btn" data-mod-movil="clientes" onclick="abrirModulo('clientes')">
             <span class="icono-grande">👥</span>
             <span class="texto-btn">Clientes</span>
         </div>
-        <div class="tarjeta-btn" onclick="abrirModulo('gastos')">
+        <div class="tarjeta-btn" data-mod-movil="gastos" onclick="abrirModulo('gastos')">
             <span class="icono-grande">💸</span>
             <span class="texto-btn">Gastos</span>
         </div>
     </div>
 
     <!-- LISTA DE CAJA Y AUDITORÍA -->
-    <div class="seccion-titulo">Caja y Contabilidad</div>
-    <div class="lista-modulos">
-        <div class="item-lista" onclick="abrirModulo('capital')">
+    <div class="seccion-titulo" id="sec-titulo-caja">Caja y Contabilidad</div>
+    <div class="lista-modulos" id="sec-lista-caja">
+        <div class="item-lista" data-mod-movil="capital" onclick="abrirModulo('capital')">
             <span class="icono">🏛️</span>
             <span class="nombre">Módulo Capital</span>
             <span class="flecha">→</span>
         </div>
-        <div class="item-lista" onclick="abrirModulo('interes')">
+        <div class="item-lista" data-mod-movil="interes" onclick="abrirModulo('interes')">
             <span class="icono">📈</span>
             <span class="nombre">Módulo Interés</span>
             <span class="flecha">→</span>
         </div>
-        <div class="item-lista" onclick="abrirModulo('cierre')">
+        <div class="item-lista" data-mod-movil="cierre" onclick="abrirModulo('cierre')">
             <span class="icono">🔒</span>
             <span class="nombre">Cierre de Caja</span>
             <span class="flecha">→</span>
         </div>
     </div>
 
-    <div class="seccion-titulo">Personal y Auditoría</div>
-<div class="lista-modulos">
-    <div class="item-lista" onclick="abrirModulo('supervisores')">
-        <span class="icono">👔</span>
-        <span class="nombre">Supervisores</span>
-        <span class="flecha">→</span>
-    </div>
-    <div class="item-lista" onclick="abrirModulo('cobradores')">
-        <span class="icono">🏍️</span>
-        <span class="nombre">Cobradores</span>
-        <span class="flecha">→</span>
-    </div>
-    <div class="item-lista" onclick="abrirModulo('reportes')">
-        <span class="icono">📋</span>
-        <span class="nombre">Reportes</span>
-        <span class="flecha">→</span>
-    </div>
-    <div class="item-lista" onclick="abrirModulo('mora')">
-        <span class="icono">⚖️</span>
-        <span class="nombre">Gestión y Mora</span>
-        <span class="flecha">→</span>
-    </div>
-</div>
-
-<!-- 🔥 LO QUE FALTABA: CONFIGURACIÓN AVANZADA -->
-<div class="seccion-titulo">Ajustes del Sistema</div>
-<div class="lista-modulos" style="margin-bottom: 100px;">
-    <div class="item-lista" onclick="abrirModulo('depurar')">
-        <span class="icono">🗑️</span>
-        <span class="nombre" style="color: #ef4444;">Depurar / Eliminar</span>
-        <span class="flecha">→</span>
-    </div>
-    <div class="item-lista" style="cursor: default;">
-        <span class="icono">⚙️</span>
-        <span class="nombre">Tasa Base</span>
-        <div style="display: flex; align-items: center; background: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 8px; padding: 4px 8px;">
-            <input type="number" value="20" style="width: 40px; border: none; background: transparent; font-weight: 900; text-align: center; color: var(--primario); outline: none; font-size: 14px;" id="tasa-base-movil" onchange="actualizarTasaBaseNube(this.value)">
-            <span style="font-weight: bold; color: var(--texto-claro); margin-left: 2px; font-size: 14px;">%</span>
+    <div class="seccion-titulo" id="sec-titulo-personal">Personal y Auditoría</div>
+    <div class="lista-modulos" id="sec-lista-personal">
+        <div class="item-lista" data-mod-movil="supervisores" onclick="abrirModulo('supervisores')">
+            <span class="icono">👔</span>
+            <span class="nombre">Supervisores</span>
+            <span class="flecha">→</span>
+        </div>
+        <div class="item-lista" data-mod-movil="cobradores" onclick="abrirModulo('cobradores')">
+            <span class="icono">🏍️</span>
+            <span class="nombre">Cobradores</span>
+            <span class="flecha">→</span>
+        </div>
+        <div class="item-lista" data-mod-movil="reportes" onclick="abrirModulo('reportes')">
+            <span class="icono">📋</span>
+            <span class="nombre">Reportes</span>
+            <span class="flecha">→</span>
+        </div>
+        <div class="item-lista" data-mod-movil="mora" onclick="abrirModulo('mora')">
+            <span class="icono">⚖️</span>
+            <span class="nombre">Gestión y Mora</span>
+            <span class="flecha">→</span>
         </div>
     </div>
-</div>
+
+    <!-- CONFIGURACIÓN AVANZADA -->
+    <div class="seccion-titulo" id="sec-titulo-ajustes">Ajustes del Sistema</div>
+    <div class="lista-modulos" id="sec-lista-ajustes" style="margin-bottom: 100px;">
+        <div class="item-lista" data-mod-movil="depurar" onclick="abrirModulo('depurar')">
+            <span class="icono">🗑️</span>
+            <span class="nombre" style="color: #ef4444;">Depurar / Eliminar</span>
+            <span class="flecha">→</span>
+        </div>
+        <div class="item-lista" data-mod-movil="tasa" style="cursor: default;">
+            <span class="icono">⚙️</span>
+            <span class="nombre">Tasa Base</span>
+            <div style="display: flex; align-items: center; background: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 8px; padding: 4px 8px;">
+                <input type="number" value="20" style="width: 40px; border: none; background: transparent; font-weight: 900; text-align: center; color: var(--primario); outline: none; font-size: 14px;" id="tasa-base-movil" onchange="actualizarTasaBaseNube(this.value)">
+                <span style="font-weight: bold; color: var(--texto-claro); margin-left: 2px; font-size: 14px;">%</span>
+            </div>
+        </div>
+    </div>
 
 </div> <!-- FIN VISTA INICIO -->
 
-<!-- CONTENEDOR DONDE CARGARÁN LOS MÓDULOS (Oculto por defecto) -->
+<!-- CONTENEDOR DONDE CARGARÁN LOS MÓDULOS -->
 <div id="vista-modulos" style="display: none; padding-bottom: 100px;"></div>
 
-    <!-- BARRA DE NAVEGACIÓN INFERIOR ESTILO APP -->
-    <nav class="bottom-nav">
-        <div class="nav-item activo" onclick="abrirModulo('inicio')">
-            <span class="icono-nav">🏠</span>
-            Inicio
-        </div>
-        <div class="nav-item" onclick="abrirModulo('pago')">
-            <span class="icono-nav">💵</span>
-            Cobros
-        </div>
-        <div class="nav-item" onclick="abrirModulo('cierre')">
-            <span class="icono-nav">📊</span>
-            Caja
-        </div>
-        <div class="nav-item" onclick="abrirModulo('perfil')">
-            <span class="icono-nav">👤</span>
-            Perfil
-        </div>
-    </nav>
+<!-- BARRA DE NAVEGACIÓN INFERIOR ESTILO APP -->
+<nav class="bottom-nav">
+    <div class="nav-item activo" data-nav-movil="inicio" onclick="abrirModulo('inicio')">
+        <span class="icono-nav">🏠</span>
+        Inicio
+    </div>
+    <div class="nav-item" data-nav-movil="pago" onclick="abrirModulo('pago')">
+        <span class="icono-nav">💵</span>
+        Cobros
+    </div>
+    <div class="nav-item" data-nav-movil="cierre" onclick="abrirModulo('cierre')">
+        <span class="icono-nav">📊</span>
+        Caja
+    </div>
+    <div class="nav-item" data-nav-movil="perfil" onclick="abrirModulo('perfil')">
+        <span class="icono-nav">👤</span>
+        Perfil
+    </div>
+</nav>
 
-   <!-- 🧠 MOTOR DE NAVEGACIÓN MÓVIL (ACTUALIZADO) -->
-<!-- 🧠 MOTOR DE NAVEGACIÓN MÓVIL (ACTUALIZADO CON COBROS VIP) -->
-<!-- 🧠 MOTOR DE NAVEGACIÓN MÓVIL (ACTUALIZADO CON COBROS VIP Y SINCRONIZACIÓN) -->
-    <!-- 🧠 MOTOR DE NAVEGACIÓN MÓVIL (BLINDADO VIP) -->
-<!-- 🧠 MOTOR DE NAVEGACIÓN MÓVIL (BLINDADO VIP - VERSIÓN 3) -->
-<!-- 🧠 MOTOR DE NAVEGACIÓN MÓVIL (BLINDADO VIP - VERSIÓN 4 - ESTADO DE CUENTA) -->
-<!-- 🧠 MOTOR MÓVIL INDEPENDIENTE (VERSIÓN DEFINITIVA Y BLINDADA) -->
-<!-- 🧠 MOTOR MÓVIL INDEPENDIENTE (VERSIÓN VIP DEFINITIVA) -->
-<!-- 🧠 MOTOR MÓVIL INDEPENDIENTE (VERSIÓN VIP DEFINITIVA - DISEÑO LIMPIO) -->
-<!-- 🧠 MOTOR MÓVIL INDEPENDIENTE (VERSIÓN VIP DEFINITIVA - TEXTOS ALINEADOS) -->
-<!-- 🧠 MOTOR MÓVIL INDEPENDIENTE (VERSIÓN VIP DEFINITIVA - COBROS COMPLETOS) -->
-<!-- 🧠 MOTOR MÓVIL INDEPENDIENTE (VERSIÓN VIP DEFINITIVA - BOTÓN CON VIDA) -->
-<!-- 🧠 MOTOR MÓVIL INDEPENDIENTE (VERSIÓN VIP DEFINITIVA - BOTÓN CON VIDA Y LÓGICA DE COBRO) -->
-<!-- 🧠 MOTOR MÓVIL INDEPENDIENTE (VERSIÓN VIP DEFINITIVA - DESPLEGABLE COMPLETO Y BOTÓN ACTIVO) -->
-<!-- 🧠 MOTOR MÓVIL INDEPENDIENTE (VERSIÓN VIP DEFINITIVA - HISTORIAL PREMIUM) -->
-<!-- 🧠 MOTOR MÓVIL INDEPENDIENTE (VERSIÓN VIP DEFINITIVA - ACTUALIZACIÓN EN VIVO Y REF EXACTA) -->
-<!-- 🧠 MOTOR MÓVIL INDEPENDIENTE (VERSIÓN VIP DEFINITIVA - SMS INTEGRADO) -->
-<!-- 🧠 MOTOR MÓVIL INDEPENDIENTE (VERSIÓN MAESTRA - 100% PARIDAD CON ESCRITORIO) -->
-<!-- 🧠 MOTOR MÓVIL INDEPENDIENTE (VERSIÓN VIP DEFINITIVA - RESTAURACIÓN TOTAL) -->
-<!-- 🧠 MOTOR MÓVIL INDEPENDIENTE (VERSIÓN VIP DEFINITIVA - RESTAURACIÓN TOTAL) -->
-<!-- 🧠 MOTOR MÓVIL INDEPENDIENTE (VERSIÓN MAESTRA ABSOLUTA - SALDOS EXACTOS Y SMS CONECTADO) -->
-<!-- 🧠 MOTOR MÓVIL INDEPENDIENTE (VERSIÓN MAESTRA INFALIBLE - SALDOS EXACTOS Y SMS DIRECTO) -->
-<!-- 🧠 MOTOR MÓVIL INDEPENDIENTE (VERSIÓN MAESTRA - EDICIÓN Y ELIMINACIÓN AUDITADA) -->
+<!-- 🚀 CONEXIÓN A LA BASE DE DATOS SUPABASE 🚀 -->
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 
-  <!-- 🚀 CONEXIÓN A LA BASE DE DATOS SUPABASE 🚀 -->
-    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<!-- 🔒 MOTORES MÓVILES MODULARIZADOS -->
+<script src="modulos_movil/pagos_movil.js?v=5"></script>
+<script src="modulos_movil/matriz_movil.js?v=2"></script>
+<script src="modulos_movil/gestion_mora_movil.js?v=2"></script>
+<script src="modulos_movil/creditos_movil.js?v=2"></script>
+<script src="modulos_movil/depuracion_movil.js?v=2"></script>
+<script src="modulos_movil/clientes_movil.js?v=2"></script>
+<script src="modulos_movil/gastos_movil.js?v=1"></script>
+<script src="modulos_movil/capital_movil.js?v=1"></script>
+<script src="modulos_movil/interes_movil.js?v=1"></script>
+<script src="modulos_movil/cierre_movil.js?v=1"></script>
+<script src="modulos_movil/reportes_movil.js?v=2"></script>
+<script src="modulos_movil/tasa_sync.js?v=1"></script>
+<script src="app.js?v=2"></script>
+<!-- Central Unificada de Comunicaciones -->
+<script src="modulos/comunicaciones.js?v=1"></script>
 
-   <!-- 🔒 MOTORES MÓVILES MODULARIZADOS -->
-    <script src="modulos_movil/pagos_movil.js?v=5"></script>
-    <script src="modulos_movil/matriz_movil.js?v=2"></script>
-    <script src="modulos_movil/gestion_mora_movil.js?v=2"></script>
-    <script src="modulos_movil/creditos_movil.js?v=2"></script>
-    <script src="modulos_movil/depuracion_movil.js?v=2"></script>
-    <script src="modulos_movil/clientes_movil.js?v=2"></script>
-    <script src="modulos_movil/gastos_movil.js?v=1"></script>
-    <script src="modulos_movil/capital_movil.js?v=1"></script>
-    <script src="modulos_movil/interes_movil.js?v=1"></script>
-    <script src="modulos_movil/cierre_movil.js?v=1"></script>
-    <script src="modulos_movil/reportes_movil.js?v=2"></script>
-    <script src="modulos_movil/tasa_sync.js?v=1"></script>
-    <script src="app.js"></script>
-    <!-- Central Unificada de Comunicaciones -->
-    <script src="modulos/comunicaciones.js?v=1"></script>
+<!-- 🛡️ MOTOR DE SESIÓN Y MENÚ BLINDADO POR ROL EN APP MÓVIL -->
+<script>
+(function() {
+    const PERMISOS_MOVIL = {
+        gerente: null, // Acceso total
+        cobrador: ['inicio', 'pago', 'credito', 'clientes', 'gastos', 'cierre', 'perfil'],
+        supervisor: ['inicio', 'cierre', 'reportes', 'mora', 'perfil']
+    };
+
+    window.cerrarSesionMovilAlpha = async function() {
+        if (!confirm('¿Deseas cerrar tu sesión actual?')) return;
+        window.sesionAlpha = null;
+        sessionStorage.removeItem('alpha_sesion_activa');
+        try {
+            if (window.supabaseClient?.auth) await window.supabaseClient.auth.signOut();
+        } catch (e) {}
+        window.location.replace('index.html');
+    };
+
+    window.cargarSaldoCobradorMovil = async function() {
+        if (!window.sesionAlpha || window.sesionAlpha.rol !== 'cobrador' || !window.sesionAlpha.id) return;
+        const lblMonto = document.getElementById('movil-dash-monto');
+        const lblSub = document.getElementById('movil-dash-subinfo');
+        if (!lblMonto || !window.supabaseClient) return;
+
+        lblMonto.innerText = '...';
+        try {
+            const { data, error } = await window.supabaseClient
+                .from('personal')
+                .select('saldo_caja, saldo_interes')
+                .eq('id', window.sesionAlpha.id)
+                .maybeSingle();
+
+            if (error) throw error;
+            const caja = parseFloat(data?.saldo_caja || 0);
+            const interes = parseFloat(data?.saldo_interes || 0);
+
+            lblMonto.innerText = '$' + caja.toFixed(2);
+            lblMonto.style.color = '#059669';
+            if (lblSub) {
+                lblSub.innerText = '📈 Interés en ruta: $' + interes.toFixed(2);
+                lblSub.style.display = 'block';
+            }
+        } catch (e) {
+            lblMonto.innerText = '$0.00';
+        }
+    };
+
+    function aplicarMenuPorRolMovil(sesion) {
+        const rol = sesion?.rol || 'gerente';
+        const permitidos = PERMISOS_MOVIL[rol];
+
+        // 1. Personalizar encabezado y tarjeta superior
+        const elSaludo = document.getElementById('movil-user-greeting');
+        const elRol = document.getElementById('movil-user-role');
+        const elDashTit = document.getElementById('movil-dash-titulo');
+        const elDashMonto = document.getElementById('movil-dash-monto');
+        const elDashSub = document.getElementById('movil-dash-subinfo');
+        const elBtnDash = document.getElementById('movil-btn-accion-dash');
+
+        if (rol === 'cobrador') {
+            const primerNombre = String(sesion.nombres || 'Cobrador').trim().split(' ')[0];
+            if (elSaludo) elSaludo.innerText = 'Hola, ' + primerNombre.charAt(0).toUpperCase() + primerNombre.slice(1).toLowerCase();
+            if (elRol) elRol.innerText = '🏍️ Cobrador de Ruta — ' + (sesion.usuario || '');
+            if (elDashTit) elDashTit.innerText = '💵 Mi Caja Disponible';
+            if (elBtnDash) {
+                elBtnDash.innerHTML = '🔄 Actualizar';
+                elBtnDash.setAttribute('onclick', 'cargarSaldoCobradorMovil()');
+            }
+            window.cargarSaldoCobradorMovil();
+        } else if (rol === 'supervisor') {
+            const primerNombre = String(sesion.nombres || 'Supervisor').trim().split(' ')[0];
+            if (elSaludo) elSaludo.innerText = 'Hola, ' + primerNombre.charAt(0).toUpperCase() + primerNombre.slice(1).toLowerCase();
+            if (elRol) elRol.innerText = '👔 Supervisor Auditor — ' + (sesion.usuario || '');
+            if (elDashTit) elDashTit.innerText = 'Panel de Auditoría';
+            if (elDashMonto) elDashMonto.innerText = 'Supervisión';
+            if (elDashSub) elDashSub.style.display = 'none';
+            if (elBtnDash) elBtnDash.classList.add('oculto-rol-movil');
+        }
+
+        // 2. Ocultar módulos no autorizados
+        document.querySelectorAll('[data-mod-movil]').forEach(el => {
+            if (!permitidos) {
+                el.classList.remove('oculto-rol-movil');
+                return;
+            }
+            const mod = el.getAttribute('data-mod-movil');
+            el.classList.toggle('oculto-rol-movil', !permitidos.includes(mod));
+        });
+
+        // 3. Ocultar secciones completas si todos sus elementos quedaron ocultos
+        const paresSeccion = [
+            ['sec-titulo-rapidos', 'sec-grid-rapidos'],
+            ['sec-titulo-caja', 'sec-lista-caja'],
+            ['sec-titulo-personal', 'sec-lista-personal'],
+            ['sec-titulo-ajustes', 'sec-lista-ajustes']
+        ];
+        paresSeccion.forEach(([idTit, idCont]) => {
+            const tit = document.getElementById(idTit);
+            const cont = document.getElementById(idCont);
+            if (!cont) return;
+            const visibles = cont.querySelectorAll('[data-mod-movil]:not(.oculto-rol-movil)').length;
+            const ocultar = visibles === 0;
+            if (tit) tit.classList.toggle('oculto-rol-movil', ocultar);
+            cont.classList.toggle('oculto-rol-movil', ocultar);
+        });
+
+        // 4. Ajustar barra inferior (Bottom Nav)
+        document.querySelectorAll('[data-nav-movil]').forEach(el => {
+            if (!permitidos) {
+                el.classList.remove('oculto-rol-movil');
+                return;
+            }
+            const navMod = el.getAttribute('data-nav-movil');
+            el.classList.toggle('oculto-rol-movil', !permitidos.includes(navMod));
+        });
+    }
+
+    function blindarNavegacionMovil() {
+        if (typeof window.abrirModulo !== 'function' || window.abrirModulo.__blindadoRolMovil) return;
+        const originalAbrir = window.abrirModulo;
+
+        window.abrirModulo = function(modulo) {
+            const rol = window.sesionAlpha?.rol || 'gerente';
+            const permitidos = PERMISOS_MOVIL[rol];
+            if (permitidos && !permitidos.includes(modulo)) {
+                alert('🔒 Acceso restringido: tu perfil no tiene permisos para este módulo.');
+                return;
+            }
+            const res = originalAbrir.apply(this, arguments);
+            if (modulo === 'inicio' && rol === 'cobrador') {
+                window.cargarSaldoCobradorMovil();
+            }
+            return res;
+        };
+        window.abrirModulo.__blindadoRolMovil = true;
+    }
+
+    async function inicializarSesionYRolesMovil() {
+        let sesion = null;
+        try {
+            const raw = sessionStorage.getItem('alpha_sesion_activa');
+            if (raw) sesion = JSON.parse(raw);
+        } catch (e) {}
+
+        if (!sesion && window.supabaseClient?.auth) {
+            try {
+                const { data } = await window.supabaseClient.auth.getSession();
+                if (data?.session?.user) {
+                    sesion = {
+                        rol: 'gerente',
+                        id: null,
+                        nombres: 'Antonio',
+                        apellidos: '',
+                        usuario: data.session.user.email || 'patron1@alpha.com',
+                        supervisor_id: null
+                    };
+                    sessionStorage.setItem('alpha_sesion_activa', JSON.stringify(sesion));
+                }
+            } catch (e) {}
+        }
+
+        if (!sesion) {
+            window.location.replace('index.html');
+            return;
+        }
+
+        window.sesionAlpha = sesion;
+        aplicarMenuPorRolMovil(sesion);
+        blindarNavegacionMovil();
+        setTimeout(blindarNavegacionMovil, 400);
+    }
+
+    inicializarSesionYRolesMovil();
+})();
+</script>
 </body>
 </html>

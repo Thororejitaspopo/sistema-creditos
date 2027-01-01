@@ -10,6 +10,17 @@ window.supabaseClient = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 // 🔒 FILTRO DE SEGURIDAD OBLIGATORIO (EL GUARDIA)
 // =========================================================================
 async function verificarSeguridad() {
+    try {
+        const sesionRaw = sessionStorage.getItem('alpha_sesion_activa');
+        if (sesionRaw) {
+            const sesionGuardada = JSON.parse(sesionRaw);
+            if (sesionGuardada && (sesionGuardada.rol === 'cobrador' || sesionGuardada.rol === 'supervisor') && sesionGuardada.id) {
+                window.sesionAlpha = sesionGuardada;
+                return;
+            }
+        }
+    } catch (e) {}
+
     const { data, error } = await window.supabaseClient.auth.getSession();
 
     if (!data.session) {
