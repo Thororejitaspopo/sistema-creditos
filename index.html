@@ -3,24 +3,24 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <!-- 🔥 LA ÚNICA LÍNEA MÁGICA PARA EL CELULAR 🔥 -->
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    
-    <!-- CONFIGURACIÓN DE APLICACIÓN NATIVA -->
-    <link rel="manifest" href="manifest.json">
-    <meta name="theme-color" content="#0f172a">
-    
-    <title>SISTEMA ALPHA V5 - Control Avanzado</title>
-    
+    <meta name="theme-color" content="#0284c7">
+
+    <!-- CONFIGURACIÓN DE APLICACIÓN NATIVA (PWA) -->
+    <link rel="manifest" href="manifest.json?v=6">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-title" content="Alpha V6">
+
+    <title>SISTEMA ALPHA V6 - Control Avanzado</title>
+
     <!-- 🚀 CONEXIÓN A LA BASE DE DATOS SUPABASE (INTOCABLE) 🚀 -->
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-   
-  
+
     <!-- 📧 MOTOR DE CORREOS AUTOMÁTICOS (EMAILJS) -->
     <script type="text/javascript" src="https://cdn.jsdelivr.net/npm/@emailjs/browser@3/dist/email.min.js"></script>
     <script type="text/javascript">
        (function(){
-          emailjs.init("jgQsMzxhzUYqDl82S"); 
+          emailjs.init("jgQsMzxhzUYqDl82S");
        })();
     </script>
     
@@ -1491,5 +1491,12 @@ window.iniciarSesionAlpha = async function() {
     <!-- Motor de Seguridad, Clave Temporal y Permisos por Rol -->
     <script src="modulos/auth_roles.js?v=5"></script>
 
+<script>
+if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+        navigator.serviceWorker.register('./sw.js?v=6').catch(() => {});
+    });
+}
+</script>
 </body>
 </html>
