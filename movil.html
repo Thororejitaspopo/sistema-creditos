@@ -304,6 +304,16 @@
         </button>
     </div>
 
+<!-- BOTÓN RUTA Y ALERTAS (EXCLUSIVO COBRADORES) -->
+    <div id="btn-banner-mi-ruta-cobrador" onclick="abrirModulo('mi_ruta')" style="display: none; margin: 0 20px 18px 20px; background: linear-gradient(135deg, #ecfdf5 0%, #ffffff 100%); border: 1.5px solid #10b981; border-left: 6px solid #059669; border-radius: 14px; padding: 14px 16px; box-shadow: 0 3px 10px rgba(5,150,105,0.12); cursor: pointer; align-items: center; justify-content: space-between; gap: 10px;">
+        <div>
+            <div style="font-size: 14px; font-weight: 900; color: #0f172a;">🗺️ Mi Ruta y Alertas</div>
+            <div id="movil-cobrador-ruta-resumen" style="font-size: 11px; font-weight: 700; color: #475569; margin-top: 3px;">⏳ Calculando visitas y vencidos...</div>
+        </div>
+        <span style="background: #059669; color: white; padding: 7px 11px; border-radius: 10px; font-size: 11px; font-weight: 900; white-space: nowrap;">Abrir →</span>
+    </div>
+
+
     <!-- CUADRÍCULA DE ACCIÓN RÁPIDA -->
     <div class="seccion-titulo" id="sec-titulo-rapidos">Accesos Rápidos</div>
     <div class="grid-operaciones" id="sec-grid-rapidos">
@@ -417,7 +427,7 @@
 
 <!-- 🔒 MOTORES MÓVILES MODULARIZADOS -->
 <script src="modulos_movil/pagos_movil.js?v=6"></script>
-<script src="modulos_movil/matriz_movil.js?v=2"></script>
+<script src="modulos_movil/matriz_movil.js?v=3"></script>
 <script src="modulos_movil/gestion_mora_movil.js?v=2"></script>
 <script src="modulos_movil/creditos_movil.js?v=3"></script>
 <script src="modulos_movil/depuracion_movil.js?v=2"></script>
@@ -431,13 +441,12 @@
 <script src="app.js?v=2"></script>
 <!-- Central Unificada de Comunicaciones -->
 <script src="modulos/comunicaciones.js?v=1"></script>
-
 <!-- 🛡️ MOTOR DE SESIÓN Y MENÚ BLINDADO POR ROL EN APP MÓVIL -->
 <script>
 (function() {
     const PERMISOS_MOVIL = {
-        gerente: null, // Acceso total
-        cobrador: ['inicio', 'pago', 'credito', 'clientes', 'gastos', 'cierre', 'perfil'],
+        gerente: null,
+        cobrador: ['inicio', 'mi_ruta', 'pago', 'credito', 'clientes', 'gastos', 'cierre', 'perfil'],
         supervisor: ['inicio', 'cierre', 'reportes', 'mora', 'perfil']
     };
 
@@ -478,19 +487,27 @@
         } catch (e) {
             lblMonto.innerText = '$0.00';
         }
+
+        if (typeof window.actualizarContadorRutaCobradorMovil === 'function') {
+            window.actualizarContadorRutaCobradorMovil();
+        }
     };
 
     function aplicarMenuPorRolMovil(sesion) {
         const rol = sesion?.rol || 'gerente';
         const permitidos = PERMISOS_MOVIL[rol];
 
-        // 1. Personalizar encabezado y tarjeta superior
         const elSaludo = document.getElementById('movil-user-greeting');
         const elRol = document.getElementById('movil-user-role');
         const elDashTit = document.getElementById('movil-dash-titulo');
         const elDashMonto = document.getElementById('movil-dash-monto');
         const elDashSub = document.getElementById('movil-dash-subinfo');
         const elBtnDash = document.getElementById('movil-btn-accion-dash');
+        const btnBannerRuta = document.getElementById('btn-banner-mi-ruta-cobrador');
+
+        if (btnBannerRuta) {
+            btnBannerRuta.style.display = rol === 'cobrador' ? 'flex' : 'none';
+        }
 
         if (rol === 'cobrador') {
             const primerNombre = String(sesion.nombres || 'Cobrador').trim().split(' ')[0];
@@ -512,7 +529,6 @@
             if (elBtnDash) elBtnDash.classList.add('oculto-rol-movil');
         }
 
-        // 2. Ocultar módulos no autorizados
         document.querySelectorAll('[data-mod-movil]').forEach(el => {
             if (!permitidos) {
                 el.classList.remove('oculto-rol-movil');
@@ -522,7 +538,6 @@
             el.classList.toggle('oculto-rol-movil', !permitidos.includes(mod));
         });
 
-        // 3. Ocultar secciones completas si todos sus elementos quedaron ocultos
         const paresSeccion = [
             ['sec-titulo-rapidos', 'sec-grid-rapidos'],
             ['sec-titulo-caja', 'sec-lista-caja'],
@@ -539,7 +554,6 @@
             cont.classList.toggle('oculto-rol-movil', ocultar);
         });
 
-        // 4. Ajustar barra inferior (Bottom Nav)
         document.querySelectorAll('[data-nav-movil]').forEach(el => {
             if (!permitidos) {
                 el.classList.remove('oculto-rol-movil');
@@ -559,6 +573,11 @@
             const permitidos = PERMISOS_MOVIL[rol];
             if (permitidos && !permitidos.includes(modulo)) {
                 alert('🔒 Acceso restringido: tu perfil no tiene permisos para este módulo.');
+                return;
+            }
+            if (modulo === 'mi_ruta' && typeof window.abrirVistaMiRutaCobradorMovil === 'function') {
+                document.querySelectorAll('.nav-item').forEach(i => i.classList.remove('activo'));
+                window.abrirVistaMiRutaCobradorMovil();
                 return;
             }
             const res = originalAbrir.apply(this, arguments);
