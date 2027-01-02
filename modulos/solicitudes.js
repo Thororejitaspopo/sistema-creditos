@@ -819,7 +819,6 @@ window.abrirModuloSolicitudesCobradorPC = async function() {
     window.actualizarCamposSolicitudAlpha();
     await window.cargarMisSolicitudesCobradorAlpha();
 };
-
 function inyectarMenuSolicitudesCobradorPCAlpha() {
     // Solo corre en PC (index.html), nunca en movil.html
     if (document.getElementById('vista-inicio')) return;
@@ -833,37 +832,66 @@ function inyectarMenuSolicitudesCobradorPCAlpha() {
     }
     if (existente) return;
 
-    const candidatos = Array.from(document.querySelectorAll('aside a, aside li, aside button, aside div, nav a, nav li, nav button, .sidebar a, .sidebar li, .sidebar button, .sidebar div, [onclick*="cierre"], [onclick*="Cierre"]'));
+    const candidatos = Array.from(document.querySelectorAll('aside a, aside button, aside li, aside div, nav a, nav button, nav li, .sidebar a, .sidebar button, .sidebar li, [onclick*="cierre"], [onclick*="Cierre"]'));
+
+    // Busca el elemento más interno (el que tiene el padding y estilo real del botón)
     const itemCierre = candidatos.find(el => {
         const txt = (el.textContent || '').trim();
-        return txt.includes('Cierre de Caja') && el.children.length <= 3;
+        if (!txt.includes('Cierre de Caja')) return false;
+        return !Array.from(el.children).some(ch => (ch.textContent || '').includes('Cierre de Caja'));
     });
 
     if (!itemCierre || !itemCierre.parentNode) return;
 
-    const nuevo = itemCierre.cloneNode(true);
+    const esHijoDeLi = itemCierre.parentElement && itemCierre.parentElement.tagName === 'LI';
+    const nodoBase = esHijoDeLi ? itemCierre.parentElement : itemCierre;
+    const nuevo = nodoBase.cloneNode(true);
     nuevo.id = 'menu-solicitudes-cobrador-pc';
-    nuevo.removeAttribute('data-modulo');
-    nuevo.removeAttribute('data-mod');
-    nuevo.removeAttribute('data-permiso');
-    nuevo.classList.remove('active', 'activo');
-    nuevo.setAttribute('onclick', 'abrirModuloSolicitudesCobradorPC()');
-    nuevo.style.cursor = 'pointer';
 
-    const spans = nuevo.querySelectorAll('span');
+    const boton = esHijoDeLi ? (nuevo.querySelector('a, button') || nuevo) : nuevo;
+
+    [nuevo, boton].forEach(el => {
+        el.removeAttribute('data-modulo');
+        el.removeAttribute('data-mod');
+        el.removeAttribute('data-permiso');
+        el.classList.remove('active', 'activo');
+    });
+
+    boton.setAttribute('onclick', 'abrirModuloSolicitudesCobradorPC()');
+    if (boton.tagName === 'A') boton.setAttribute('href', 'javascript:void(0)');
+
+    // Copiar exactamente la alineación y color visible de "Cierre de Caja"
+    const estiloReal = window.getComputedStyle(itemCierre);
+    boton.style.cursor = 'pointer';
+    boton.style.color = '#cbd5e1';
+    boton.style.fontSize = estiloReal.fontSize;
+    boton.style.fontWeight = estiloReal.fontWeight;
+    boton.style.padding = estiloReal.padding;
+    boton.style.display = estiloReal.display;
+    boton.style.alignItems = 'center';
+    boton.onmouseenter = () => { boton.style.color = '#ffffff'; };
+    boton.onmouseleave = () => { boton.style.color = '#cbd5e1'; };
+
+    const spans = boton.querySelectorAll('span');
     if (spans.length >= 2) {
         spans[0].textContent = '📝';
         spans[1].textContent = 'Solicitudes a Gerencia';
+        spans[1].style.color = 'inherit';
     } else if (spans.length === 1) {
         spans[0].textContent = '📝';
-        nuevo.innerHTML = '';
-        nuevo.appendChild(spans[0]);
-        nuevo.appendChild(document.createTextNode(' Solicitudes a Gerencia'));
+        let cambioTexto = false;
+        boton.childNodes.forEach(n => {
+            if (n.nodeType === 3 && n.textContent.trim().length > 0) {
+                n.textContent = ' Solicitudes a Gerencia';
+                cambioTexto = true;
+            }
+        });
+        if (!cambioTexto) boton.appendChild(document.createTextNode(' Solicitudes a Gerencia'));
     } else {
-        nuevo.innerHTML = '📝 Solicitudes a Gerencia';
+        boton.textContent = '📝 Solicitudes a Gerencia';
     }
 
-    itemCierre.parentNode.insertBefore(nuevo, itemCierre.nextSibling);
+    nodoBase.parentNode.insertBefore(nuevo, nodoBase.nextSibling);
 }
 
 setTimeout(inyectarMenuSolicitudesCobradorPCAlpha, 600);
