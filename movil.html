@@ -454,6 +454,7 @@
  <script src="modulos/solicitudes.js?v=1"></script>
 <!-- 🛡️ MOTOR DE SESIÓN Y MENÚ BLINDADO POR ROL EN APP MÓVIL -->
  <script src="modulos_movil/personal_movil.js?v=1"></script>
+ <script src="modulos_movil/perfil_movil.js?v=1"></script>
 <script>
 (function() {
     const PERMISOS_MOVIL = {
@@ -723,6 +724,13 @@
             if (modulo === 'supervisores' && typeof window.abrirModuloPersonalMovil === 'function') {
                 document.querySelectorAll('.nav-item').forEach(i => i.classList.remove('activo'));
                 window.abrirModuloPersonalMovil('supervisores');
+                return;
+            }
+
+            if (modulo === 'perfil' && typeof window.abrirModuloPerfilMovil === 'function') {
+                document.querySelectorAll('.nav-item').forEach(i => i.classList.remove('activo'));
+                document.querySelector('[data-nav-movil="perfil"]')?.classList.add('activo');
+                window.abrirModuloPerfilMovil();
                 return;
             }
 
