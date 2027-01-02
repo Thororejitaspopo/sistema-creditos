@@ -677,3 +677,194 @@ window.actualizarContadorSolicitudesAlpha = async function() {
     setTimeout(() => window.actualizarContadorSolicitudesAlpha(), 1800);
     setInterval(() => window.actualizarContadorSolicitudesAlpha(), 45000);
 })();
+
+// =========================================================================
+// 💻 4. VISTA DE SOLICITUDES PARA COBRADOR EN PC (BOTÓN BAJO CIERRE DE CAJA)
+// =========================================================================
+window.abrirModuloSolicitudesCobradorPC = async function() {
+    const sesion = getSesionSolicitudesAlpha();
+    if (!sesion || sesion.rol !== 'cobrador') {
+        window.abrirBuzonSolicitudesGerencia();
+        return;
+    }
+
+    const modalId = 'modal-solicitudes-cobrador-pc';
+    document.getElementById(modalId)?.remove();
+
+    const estiloLbl = 'display:block; font-size:11px; font-weight:800; color:#475569; margin-bottom:5px;';
+    const estiloInp = 'width:100%; padding:10px 12px; border:1px solid #cbd5e1; border-radius:8px; font-size:13px; color:#0f172a; background:#ffffff; box-sizing:border-box; outline:none;';
+    const hoyISO = new Date().toLocaleDateString('en-CA');
+
+    document.body.insertAdjacentHTML('beforeend', `
+        <div id="${modalId}" style="position:fixed; top:0; left:0; width:100%; height:100%; background:rgba(15,23,42,0.82); z-index:10050; display:flex; justify-content:center; align-items:center; padding:18px; box-sizing:border-box;">
+            <div style="background:#f8fafc; width:100%; max-width:980px; max-height:92vh; border-radius:16px; overflow:hidden; display:flex; flex-direction:column; box-shadow:0 20px 50px rgba(0,0,0,0.4);">
+                <div style="background:linear-gradient(135deg, #0f172a 0%, #0284c7 100%); color:white; padding:16px 20px; display:flex; justify-content:space-between; align-items:center;">
+                    <div>
+                        <div style="font-size:18px; font-weight:900;">📝 Solicitudes a Gerencia (PC)</div>
+                        <div style="font-size:12px; color:#bae6fd;">Reporta correcciones o solicita permisos con respaldo escrito formal</div>
+                    </div>
+                    <div style="display:flex; gap:8px; align-items:center;">
+                        <button onclick="cargarMisSolicitudesCobradorAlpha()" style="background:rgba(255,255,255,0.18); color:white; border:1px solid rgba(255,255,255,0.3); padding:7px 12px; border-radius:8px; font-size:12px; font-weight:bold; cursor:pointer;">🔄 Actualizar</button>
+                        <button onclick="document.getElementById('${modalId}').remove()" style="background:#ef4444; color:white; border:none; border-radius:50%; width:32px; height:32px; font-weight:900; font-size:14px; cursor:pointer;">✕</button>
+                    </div>
+                </div>
+
+                <div style="padding:18px; overflow-y:auto; display:grid; grid-template-columns:repeat(auto-fit, minmax(340px, 1fr)); gap:16px; align-items:start;">
+                    <!-- COLUMNA IZQUIERDA: FORMULARIO + CARTA -->
+                    <div style="background:white; border:1px solid #e2e8f0; border-radius:14px; padding:16px; box-shadow:0 2px 8px rgba(15,23,42,0.04);">
+                        <div style="margin-bottom:12px;">
+                            <label style="${estiloLbl}">1. Tipo de Solicitud *</label>
+                            <select id="sol-tipo-movil" onchange="actualizarCamposSolicitudAlpha()" style="${estiloInp} background:#f8fafc; font-weight:800; border:1.5px solid #0284c7;">
+                                <option value="ERROR_PAGO">✏️ Corrección de Pago / Abono mal digitado</option>
+                                <option value="ERROR_CREDITO">💳 Corrección o Anulación de Crédito</option>
+                                <option value="PERMISO_AUSENCIA">📅 Permiso / Ausencia de Ruta</option>
+                            </select>
+                        </div>
+
+                        <div id="sol-bloque-pago">
+                            <div style="margin-bottom:12px;">
+                                <label style="${estiloLbl}">Cliente afectado (Mi Ruta) *</label>
+                                <select id="sol-pago-cliente" onchange="actualizarVistaPreviaCartaAlpha()" style="${estiloInp} background:#f8fafc; font-weight:700;">
+                                    <option value="">⏳ Cargando tus clientes...</option>
+                                </select>
+                            </div>
+                            <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:12px;">
+                                <div>
+                                    <label style="${estiloLbl}">Digitado por error ($)*</label>
+                                    <input type="number" step="0.01" id="sol-monto-erroneo" oninput="actualizarVistaPreviaCartaAlpha()" placeholder="Ej: 5.00" style="${estiloInp} border-color:#fca5a5; font-weight:900; color:#dc2626;">
+                                </div>
+                                <div>
+                                    <label style="${estiloLbl}">Valor correcto ($)*</label>
+                                    <input type="number" step="0.01" id="sol-monto-correcto" oninput="actualizarVistaPreviaCartaAlpha()" placeholder="Ej: 4.00" style="${estiloInp} border-color:#86efac; font-weight:900; color:#059669;">
+                                </div>
+                            </div>
+                        </div>
+
+                        <div id="sol-bloque-credito" style="display:none;">
+                            <div style="margin-bottom:12px;">
+                                <label style="${estiloLbl}">Crédito involucrado (Mi Ruta) *</label>
+                                <select id="sol-cred-select" onchange="actualizarVistaPreviaCartaAlpha()" style="${estiloInp} background:#f8fafc; font-weight:700;">
+                                    <option value="">⏳ Cargando tus créditos...</option>
+                                </select>
+                            </div>
+                            <div style="margin-bottom:12px;">
+                                <label style="${estiloLbl}">Acción solicitada *</label>
+                                <select id="sol-cred-accion" onchange="actualizarVistaPreviaCartaAlpha()" style="${estiloInp} background:#f8fafc; font-weight:700;">
+                                    <option value="Corregir el monto o condiciones del crédito">✏️ Corregir monto o condiciones</option>
+                                    <option value="Anular el crédito registrado por error">🚫 Anular el crédito por error</option>
+                                </select>
+                            </div>
+                        </div>
+
+                        <div id="sol-bloque-permiso" style="display:none;">
+                            <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:12px;">
+                                <div>
+                                    <label style="${estiloLbl}">Fecha desde *</label>
+                                    <input type="date" id="sol-fecha-desde" value="${hoyISO}" onchange="actualizarVistaPreviaCartaAlpha()" style="${estiloInp}">
+                                </div>
+                                <div>
+                                    <label style="${estiloLbl}">Fecha hasta</label>
+                                    <input type="date" id="sol-fecha-hasta" value="${hoyISO}" onchange="actualizarVistaPreviaCartaAlpha()" style="${estiloInp}">
+                                </div>
+                            </div>
+                            <div style="margin-bottom:12px;">
+                                <label style="${estiloLbl}">Cobertura de la Ruta *</label>
+                                <select id="sol-tipo-cobertura" onchange="actualizarCamposSolicitudAlpha()" style="${estiloInp} background:#f8fafc; font-weight:700;">
+                                    <option value="ADMINISTRADOR">👑 Dejar a disposición del Administrador</option>
+                                    <option value="SUPLENTE">👤 Proponer un suplente de confianza</option>
+                                </select>
+                            </div>
+                            <div id="sol-datos-suplente" style="display:none; background:#f8fafc; border:1px dashed #94a3b8; border-radius:8px; padding:10px; margin-bottom:12px;">
+                                <div style="margin-bottom:8px;">
+                                    <label style="${estiloLbl}">Nombre completo del suplente *</label>
+                                    <input type="text" id="sol-suplente-nombre" oninput="actualizarVistaPreviaCartaAlpha()" placeholder="Ej: Carlos Mendoza" style="${estiloInp}">
+                                </div>
+                                <div>
+                                    <label style="${estiloLbl}">Teléfono del suplente *</label>
+                                    <input type="tel" id="sol-suplente-tel" oninput="actualizarVistaPreviaCartaAlpha()" placeholder="Ej: 099XXXXXXX" style="${estiloInp}">
+                                </div>
+                            </div>
+                        </div>
+
+                        <div style="margin-bottom:12px;">
+                            <label id="sol-lbl-detalle" style="${estiloLbl}">Observación adicional (opcional)</label>
+                            <textarea id="sol-detalle-extra" rows="2" oninput="actualizarVistaPreviaCartaAlpha()" placeholder="Ej: Me equivoqué al digitar el abono de hoy." style="${estiloInp} resize:vertical;"></textarea>
+                        </div>
+
+                        <div style="background:#f8fafc; border:1px solid #cbd5e1; border-left:4px solid #0f172a; border-radius:10px; padding:12px; margin-bottom:14px;">
+                            <div style="font-size:10px; font-weight:900; color:#0f172a; text-transform:uppercase; margin-bottom:6px;">📄 Vista Previa del Escrito Oficial</div>
+                            <div id="sol-vista-previa-carta" style="font-size:12px; color:#334155; white-space:pre-line; line-height:1.5;"></div>
+                        </div>
+
+                        <button id="btn-enviar-solicitud-alpha" onclick="enviarSolicitudCobradorAlpha()" style="width:100%; padding:14px; background:linear-gradient(135deg, #0284c7 0%, #0369a1 100%); color:white; border:none; border-radius:10px; font-weight:900; font-size:14px; cursor:pointer;">
+                            📤 ENVIAR SOLICITUD A GERENCIA
+                        </button>
+                    </div>
+
+                    <!-- COLUMNA DERECHA: HISTORIAL -->
+                    <div style="background:white; border:1px solid #e2e8f0; border-radius:14px; padding:16px; box-shadow:0 2px 8px rgba(15,23,42,0.04);">
+                        <div style="font-size:12px; font-weight:900; color:#2563eb; text-transform:uppercase; border-bottom:1px solid #f1f5f9; padding-bottom:10px; margin-bottom:12px;">
+                            📜 MIS SOLICITUDES ENVIADAS
+                        </div>
+                        <div id="lista-mis-solicitudes-alpha" style="max-height:540px; overflow-y:auto;">
+                            <div style="text-align:center; padding:15px; color:#94a3b8; font-size:12px;">⏳ Cargando historial...</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    `);
+
+    await cargarDatosFormularioSolicitudesAlpha();
+    window.actualizarCamposSolicitudAlpha();
+    await window.cargarMisSolicitudesCobradorAlpha();
+};
+
+function inyectarMenuSolicitudesCobradorPCAlpha() {
+    // Solo corre en PC (index.html), nunca en movil.html
+    if (document.getElementById('vista-inicio')) return;
+
+    const sesion = getSesionSolicitudesAlpha();
+    const existente = document.getElementById('menu-solicitudes-cobrador-pc');
+
+    if (!sesion || sesion.rol !== 'cobrador') {
+        if (existente) existente.remove();
+        return;
+    }
+    if (existente) return;
+
+    const candidatos = Array.from(document.querySelectorAll('aside a, aside li, aside button, aside div, nav a, nav li, nav button, .sidebar a, .sidebar li, .sidebar button, .sidebar div, [onclick*="cierre"], [onclick*="Cierre"]'));
+    const itemCierre = candidatos.find(el => {
+        const txt = (el.textContent || '').trim();
+        return txt.includes('Cierre de Caja') && el.children.length <= 3;
+    });
+
+    if (!itemCierre || !itemCierre.parentNode) return;
+
+    const nuevo = itemCierre.cloneNode(true);
+    nuevo.id = 'menu-solicitudes-cobrador-pc';
+    nuevo.removeAttribute('data-modulo');
+    nuevo.removeAttribute('data-mod');
+    nuevo.removeAttribute('data-permiso');
+    nuevo.classList.remove('active', 'activo');
+    nuevo.setAttribute('onclick', 'abrirModuloSolicitudesCobradorPC()');
+    nuevo.style.cursor = 'pointer';
+
+    const spans = nuevo.querySelectorAll('span');
+    if (spans.length >= 2) {
+        spans[0].textContent = '📝';
+        spans[1].textContent = 'Solicitudes a Gerencia';
+    } else if (spans.length === 1) {
+        spans[0].textContent = '📝';
+        nuevo.innerHTML = '';
+        nuevo.appendChild(spans[0]);
+        nuevo.appendChild(document.createTextNode(' Solicitudes a Gerencia'));
+    } else {
+        nuevo.innerHTML = '📝 Solicitudes a Gerencia';
+    }
+
+    itemCierre.parentNode.insertBefore(nuevo, itemCierre.nextSibling);
+}
+
+setTimeout(inyectarMenuSolicitudesCobradorPCAlpha, 600);
+setInterval(inyectarMenuSolicitudesCobradorPCAlpha, 1800);
