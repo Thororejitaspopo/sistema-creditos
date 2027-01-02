@@ -506,7 +506,7 @@ window.actualizarContadorRutaCobradorMovil = async function() {
         const res = procesarCarteraRutaYAlertasMovil(resCred.data || [], mapLocal);
         const nVis = res.rutaCobroDia.length;
         const nVenc = res.alertasVencimiento.length;
-        lblResumen.innerHTML = `<span style="color:#047857;">${nVis} visita(s) hoy</span> • <span style="color:${nVenc > 0 ? '#dc2626' : '#64748b'};">${nVenc} vencido(s)</span> • Meta: $${res.metaHoy.toFixed(2)}`;
+     lblResumen.innerHTML = `<div><span style="color:#047857;">${nVis} visita(s) hoy</span> • <span style="color:${nVenc > 0 ? '#dc2626' : '#64748b'};">${nVenc} vencido(s)</span></div><div style="margin-top:2px; color:#854d0e; white-space:nowrap;">🎯 Meta: $${res.metaHoy.toFixed(2)}</div>`;
     } catch (e) {
         lblResumen.innerText = 'Toca para abrir tu ruta y alertas';
     }
