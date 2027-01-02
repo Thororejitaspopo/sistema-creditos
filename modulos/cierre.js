@@ -750,7 +750,7 @@ window.ejecutarCierreDiario = async function() {
 
             const soloGerenciaCob = (movsCob || []).filter(m => {
                 const t = (m.tipo || '').toUpperCase();
-                return t.includes('FONDEO') || t.includes('RETIRO') || t.includes('RENDICION') || t.includes('AJUSTE');
+                return t.includes('FONDEO') || t.includes('RETIRO') || t.includes('RENDICION') || t.includes('LIQUIDACION') || t.includes('AJUSTE');
             });
 
             if (soloGerenciaCob.length > 0) {
@@ -1161,7 +1161,7 @@ window.generarPDFCierreDiario = async function() {
             const { data: movsCob } = await db.from('historial_caja_cobradores').select('*').eq('cobrador_id', cobId).gte('created_at', rango.inicioISO).lte('created_at', rango.finISO);
             (movsCob || []).filter(m => {
                 const t = (m.tipo || '').toUpperCase();
-                return t.includes('FONDEO') || t.includes('RETIRO') || t.includes('RENDICION') || t.includes('AJUSTE');
+                return t.includes('FONDEO') || t.includes('RETIRO') || t.includes('RENDICION') || t.includes('LIQUIDACION') || t.includes('AJUSTE');
             }).forEach(m => {
                 const montoNum = parseFloat(m.monto || 0);
                 if (montoNum <= 0) return;

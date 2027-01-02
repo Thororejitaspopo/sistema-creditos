@@ -20,16 +20,15 @@ function limpiarTextoPdfReportes(txt) {
         .replace(/\s+/g, ' ')
         .trim();
 }
-
 function obtenerModoCarteraReportesActual() {
     const rolActual = window.sesionAlpha?.rol || 'gerente';
     const sel = document.getElementById('filtro-cartera-reportes-select');
-    if (sel && sel.value) {
-        window.carteraActivaReportes = sel.value;
-        return sel.value;
+    let modo = (sel && sel.value) ? sel.value : (window.carteraActivaReportes || (rolActual === 'supervisor' ? 'rutas' : 'gerencia'));
+    if (rolActual === 'supervisor' && (modo === 'gerencia' || modo === 'todos')) {
+        modo = 'rutas';
     }
-    if (window.carteraActivaReportes) return window.carteraActivaReportes;
-    return rolActual === 'supervisor' ? 'rutas' : 'gerencia';
+    window.carteraActivaReportes = modo;
+    return modo;
 }
 
 function crearFiltroCarteraReportes() {
