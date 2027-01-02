@@ -832,66 +832,74 @@ function inyectarMenuSolicitudesCobradorPCAlpha() {
     }
     if (existente) return;
 
-    const candidatos = Array.from(document.querySelectorAll('aside a, aside button, aside li, aside div, nav a, nav button, nav li, .sidebar a, .sidebar button, .sidebar li, [onclick*="cierre"], [onclick*="Cierre"]'));
-
-    // Busca el elemento más interno (el que tiene el padding y estilo real del botón)
-    const itemCierre = candidatos.find(el => {
-        const txt = (el.textContent || '').trim();
-        if (!txt.includes('Cierre de Caja')) return false;
-        return !Array.from(el.children).some(ch => (ch.textContent || '').includes('Cierre de Caja'));
+    // 1. Buscar SOLO el botón visible "Cierre de Caja" dentro de la barra lateral izquierda
+    const todos = Array.from(document.querySelectorAll('a, button, li, div, span'));
+    const visiblesSidebar = todos.filter(el => {
+        if (el.id === 'menu-solicitudes-cobrador-pc') return false;
+        if (el.offsetParent === null) return false;
+        const rect = el.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0 || rect.left > 240) return false;
+        const txt = (el.textContent || '').replace(/\s+/g, ' ').trim();
+        return txt.length > 0 && txt.length <= 28 && /cierre de caja/i.test(txt);
     });
+
+    if (visiblesSidebar.length === 0) return;
+
+    // Tomar el elemento más interno (el botón real, nunca el contenedor del logo)
+    const hoja = visiblesSidebar[visiblesSidebar.length - 1];
+    const clickeable = hoja.closest('a, button, [onclick], li');
+    const itemCierre = (clickeable && (clickeable.textContent || '').replace(/\s+/g, ' ').trim().length <= 32)
+        ? clickeable
+        : hoja;
 
     if (!itemCierre || !itemCierre.parentNode) return;
 
-    const esHijoDeLi = itemCierre.parentElement && itemCierre.parentElement.tagName === 'LI';
-    const nodoBase = esHijoDeLi ? itemCierre.parentElement : itemCierre;
-    const nuevo = nodoBase.cloneNode(true);
-    nuevo.id = 'menu-solicitudes-cobrador-pc';
+    // 2. Copiar medidas exactas de "Cierre de Caja" y crear botón nuevo limpio
+    const est = window.getComputedStyle(itemCierre);
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.setAttribute('onclick', 'abrirModuloSolicitudesCobradorPC()');
+    btn.style.cssText = `
+        width: 100%;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: ${est.padding || '10px 14px'};
+        margin: ${est.margin || '4px 0'};
+        background: transparent;
+        border: none;
+        border-radius: ${est.borderRadius || '8px'};
+        color: #cbd5e1;
+        font-family: ${est.fontFamily || 'inherit'};
+        font-size: ${est.fontSize || '14px'};
+        font-weight: ${est.fontWeight || '500'};
+        text-align: left;
+        cursor: pointer;
+        box-sizing: border-box;
+        transition: background 0.15s ease, color 0.15s ease;
+    `;
+    btn.innerHTML = `<span style="font-size:15px;">📝</span><span style="color:inherit;">Solicitudes a Gerencia</span>`;
 
-    const boton = esHijoDeLi ? (nuevo.querySelector('a, button') || nuevo) : nuevo;
-
-    [nuevo, boton].forEach(el => {
-        el.removeAttribute('data-modulo');
-        el.removeAttribute('data-mod');
-        el.removeAttribute('data-permiso');
-        el.classList.remove('active', 'activo');
+    btn.addEventListener('mouseenter', () => {
+        btn.style.background = 'rgba(255,255,255,0.08)';
+        btn.style.color = '#ffffff';
+    });
+    btn.addEventListener('mouseleave', () => {
+        btn.style.background = 'transparent';
+        btn.style.color = '#cbd5e1';
     });
 
-    boton.setAttribute('onclick', 'abrirModuloSolicitudesCobradorPC()');
-    if (boton.tagName === 'A') boton.setAttribute('href', 'javascript:void(0)');
-
-    // Copiar exactamente la alineación y color visible de "Cierre de Caja"
-    const estiloReal = window.getComputedStyle(itemCierre);
-    boton.style.cursor = 'pointer';
-    boton.style.color = '#cbd5e1';
-    boton.style.fontSize = estiloReal.fontSize;
-    boton.style.fontWeight = estiloReal.fontWeight;
-    boton.style.padding = estiloReal.padding;
-    boton.style.display = estiloReal.display;
-    boton.style.alignItems = 'center';
-    boton.onmouseenter = () => { boton.style.color = '#ffffff'; };
-    boton.onmouseleave = () => { boton.style.color = '#cbd5e1'; };
-
-    const spans = boton.querySelectorAll('span');
-    if (spans.length >= 2) {
-        spans[0].textContent = '📝';
-        spans[1].textContent = 'Solicitudes a Gerencia';
-        spans[1].style.color = 'inherit';
-    } else if (spans.length === 1) {
-        spans[0].textContent = '📝';
-        let cambioTexto = false;
-        boton.childNodes.forEach(n => {
-            if (n.nodeType === 3 && n.textContent.trim().length > 0) {
-                n.textContent = ' Solicitudes a Gerencia';
-                cambioTexto = true;
-            }
-        });
-        if (!cambioTexto) boton.appendChild(document.createTextNode(' Solicitudes a Gerencia'));
+    // 3. Insertar justo debajo de "Cierre de Caja"
+    if (itemCierre.parentElement && itemCierre.parentElement.tagName === 'LI') {
+        const li = document.createElement('li');
+        li.id = 'menu-solicitudes-cobrador-pc';
+        li.style.listStyle = 'none';
+        li.appendChild(btn);
+        itemCierre.parentElement.parentNode.insertBefore(li, itemCierre.parentElement.nextSibling);
     } else {
-        boton.textContent = '📝 Solicitudes a Gerencia';
+        btn.id = 'menu-solicitudes-cobrador-pc';
+        itemCierre.parentNode.insertBefore(btn, itemCierre.nextSibling);
     }
-
-    nodoBase.parentNode.insertBefore(nuevo, nodoBase.nextSibling);
 }
 
 setTimeout(inyectarMenuSolicitudesCobradorPCAlpha, 600);
