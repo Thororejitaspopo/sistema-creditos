@@ -284,7 +284,10 @@
         <div class="header-top">
             <span class="brand">ALPHA CORP</span>
             <div class="header-acciones">
-                <span style="font-size: 20px;">🔔</span>
+                <span id="btn-campana-solicitudes-movil" onclick="abrirBuzonSolicitudesGerencia()" style="position: relative; font-size: 20px; cursor: pointer; display: inline-flex; align-items: center;">
+                    🔔
+                    <span id="badge-campana-solicitudes-movil" style="display: none; position: absolute; top: -6px; right: -8px; background: #ef4444; color: white; font-size: 10px; font-weight: 900; min-width: 17px; height: 17px; border-radius: 50%; align-items: center; justify-content: center; padding: 0 4px; border: 1.5px solid white;">0</span>
+                </span>
                 <button type="button" class="btn-salir-movil" onclick="cerrarSesionMovilAlpha()">🚪 Salir</button>
             </div>
         </div>
@@ -341,6 +344,11 @@
         <div class="item-lista" data-mod-movil="capital" onclick="abrirModulo('capital')">
             <span class="icono">🏛️</span>
             <span class="nombre">Módulo Capital</span>
+            <span class="flecha">→</span>
+        </div>
+        <div class="item-lista" id="item-solicitudes-movil" data-mod-movil="solicitudes" onclick="abrirModulo('solicitudes')">
+            <span class="icono">📝</span>
+            <span class="nombre">Solicitudes a Gerencia</span>
             <span class="flecha">→</span>
         </div>
         <div class="item-lista" data-mod-movil="interes" onclick="abrirModulo('interes')">
@@ -442,11 +450,13 @@
 <!-- Central Unificada de Comunicaciones -->
 <script src="modulos/comunicaciones.js?v=1"></script>
 <!-- 🛡️ MOTOR DE SESIÓN Y MENÚ BLINDADO POR ROL EN APP MÓVIL -->
+ <script src="modulos/solicitudes.js?v=1"></script>
+<!-- 🛡️ MOTOR DE SESIÓN Y MENÚ BLINDADO POR ROL EN APP MÓVIL -->
 <script>
 (function() {
     const PERMISOS_MOVIL = {
         gerente: null,
-        cobrador: ['inicio', 'mi_ruta', 'pago', 'credito', 'clientes', 'gastos', 'cierre', 'perfil'],
+        cobrador: ['inicio', 'mi_ruta', 'pago', 'credito', 'clientes', 'gastos', 'cierre', 'solicitudes', 'perfil'],
         supervisor: ['inicio', 'cierre', 'reportes', 'mora', 'perfil']
     };
 
@@ -580,6 +590,11 @@
                 window.abrirVistaMiRutaCobradorMovil();
                 return;
             }
+            if (modulo === 'solicitudes' && typeof window.abrirModuloSolicitudesCobradorMovil === 'function') {
+                document.querySelectorAll('.nav-item').forEach(i => i.classList.remove('activo'));
+                window.abrirModuloSolicitudesCobradorMovil();
+                return;
+            }
             const res = originalAbrir.apply(this, arguments);
             if (modulo === 'inicio' && rol === 'cobrador') {
                 window.cargarSaldoCobradorMovil();
@@ -622,6 +637,9 @@
         aplicarMenuPorRolMovil(sesion);
         blindarNavegacionMovil();
         setTimeout(blindarNavegacionMovil, 400);
+        if (sesion.rol === 'gerente' && typeof window.actualizarContadorSolicitudesAlpha === 'function') {
+            setTimeout(() => window.actualizarContadorSolicitudesAlpha(), 800);
+        }
     }
 
     inicializarSesionYRolesMovil();
