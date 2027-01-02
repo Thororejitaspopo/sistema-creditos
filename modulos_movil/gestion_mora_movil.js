@@ -1,7 +1,172 @@
 // =========================================================================
-// ⚖️ MÓDULO MAESTRO DE GESTIÓN DE MORA Y CONVENIOS (MÓVIL - CENTRAL ALPHA)
+// ⚖️ MÓDULO MAESTRO DE GESTIÓN DE MORA Y CONVENIOS (MÓVIL MULTI-ROL V3)
 // Archivo: modulos_movil/gestion_mora_movil.js
 // =========================================================================
+
+window.filtroCarteraMoraMovil = null;
+window.cacheCobradoresMoraMovil = [];
+
+function obtenerSesionMoraMovilAlpha() {
+    if (window.sesionAlpha) return window.sesionAlpha;
+    try {
+        const raw = sessionStorage.getItem('alpha_sesion_activa');
+        if (raw) {
+            window.sesionAlpha = JSON.parse(raw);
+            return window.sesionAlpha;
+        }
+    } catch (e) {}
+    return null;
+}
+
+function obtenerRolMoraMovilAlpha() {
+    const s = obtenerSesionMoraMovilAlpha();
+    const rol = String(s?.rol || 'gerente').trim().toLowerCase();
+    if (rol === 'cobrador') return 'cobrador';
+    if (rol === 'supervisor') return 'supervisor';
+    return 'gerente';
+}
+
+function escHtmlMoraMovil(txt) {
+    return String(txt ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+}
+
+function obtenerEtiquetaCobMoraMovil(cobradorId) {
+    if (!cobradorId) return '👑 GERENCIA';
+    const c = (window.cacheCobradoresMoraMovil || []).find(x => x.id == cobradorId);
+    return c ? `🏍️ ${c.nombres} ${c.apellidos}`.trim().toUpperCase() : `🏍️ COBRADOR #${cobradorId}`;
+}
+
+async function prepararBarraFiltroMoraMovil() {
+    const rol = obtenerRolMoraMovilAlpha();
+    const sesion = obtenerSesionMoraMovilAlpha();
+    const supa = window.supabaseClient;
+
+    if (rol === 'cobrador') {
+        document.getElementById('barra-filtro-cartera-mora-movil')?.remove();
+        return { tipo: 'COBRADOR', cobradorId: sesion.id, idsEquipo: [sesion.id], mostrarRuta: false };
+    }
+
+    let qCob = supa
+        .from('personal')
+        .select('id, nombres, apellidos, usuario, estado, supervisor_id')
+        .eq('rol', 'cobrador')
+        .order('nombres', { ascending: true });
+
+    if (rol === 'supervisor') {
+        qCob = qCob.eq('supervisor_id', sesion.id);
+    }
+
+    const { data: cobs } = await qCob;
+    window.cacheCobradoresMoraMovil = cobs || [];
+
+    if (!window.filtroCarteraMoraMovil) {
+        if (rol === 'gerente') {
+            window.filtroCarteraMoraMovil = 'PRIVADA';
+        } else {
+            window.filtroCarteraMoraMovil = window.cacheCobradoresMoraMovil.length === 1
+                ? `COB:${window.cacheCobradoresMoraMovil[0].id}`
+                : 'EQUIPO';
+        }
+    }
+
+    if (rol === 'supervisor') {
+        const validos = window.cacheCobradoresMoraMovil.map(c => `COB:${c.id}`);
+        if (window.filtroCarteraMoraMovil !== 'EQUIPO' && !validos.includes(window.filtroCarteraMoraMovil)) {
+            window.filtroCarteraMoraMovil = window.cacheCobradoresMoraMovil.length === 1
+                ? `COB:${window.cacheCobradoresMoraMovil[0].id}`
+                : 'EQUIPO';
+        }
+    }
+
+    let barra = document.getElementById('barra-filtro-cartera-mora-movil');
+    if (!barra) {
+        const wrap = document.getElementById('vista-modulos')?.firstElementChild;
+        const refEl = document.getElementById('buscador-gestion-mora-movil') || document.getElementById('contenedor-tabla-mora-movil');
+        if (wrap && refEl) {
+            let nodoInsertar = refEl;
+            while (nodoInsertar.parentElement && nodoInsertar.parentElement !== wrap) {
+                nodoInsertar = nodoInsertar.parentElement;
+            }
+            barra = document.createElement('div');
+            barra.id = 'barra-filtro-cartera-mora-movil';
+            barra.style.cssText = 'background:white; border:1.5px solid #0284c7; border-left:5px solid #0f172a; border-radius:12px; padding:12px; margin-bottom:12px; box-shadow:0 2px 8px rgba(15,23,42,0.05);';
+            wrap.insertBefore(barra, nodoInsertar);
+        }
+    }
+
+    if (barra) {
+        let opciones = '';
+        if (rol === 'gerente') {
+            opciones += `<option value="PRIVADA">👑 Mi Cartera Privada (Gerencia)</option>`;
+            opciones += `<option value="GLOBAL">🌐 Consolidado Global (Todas las Rutas)</option>`;
+            window.cacheCobradoresMoraMovil.forEach(c => {
+                const tag = c.estado === 'inactivo' ? ' [INACTIVO]' : '';
+                opciones += `<option value="COB:${c.id}">🏍️ ${escHtmlMoraMovil(c.nombres)} ${escHtmlMoraMovil(c.apellidos)}${tag}</option>`;
+            });
+        } else {
+            if (window.cacheCobradoresMoraMovil.length === 0) {
+                opciones = `<option value="VACIO">⚠️ Sin cobradores asignados</option>`;
+            } else {
+                if (window.cacheCobradoresMoraMovil.length > 1) {
+                    opciones += `<option value="EQUIPO">👥 Todo mi Equipo (${window.cacheCobradoresMoraMovil.length} cobradores)</option>`;
+                }
+                window.cacheCobradoresMoraMovil.forEach(c => {
+                    const tag = c.estado === 'inactivo' ? ' [INACTIVO]' : '';
+                    opciones += `<option value="COB:${c.id}">🏍️ ${escHtmlMoraMovil(c.nombres)} ${escHtmlMoraMovil(c.apellidos)}${tag}</option>`;
+                });
+            }
+        }
+
+        barra.innerHTML = `
+            <div style="font-size:10px; font-weight:900; color:#0369a1; text-transform:uppercase; margin-bottom:6px;">
+                ${rol === 'gerente' ? '🔍 Filtrar Cartera en Gestión y Mora' : '👔 Ruta Supervisada (Tu Equipo)'}
+            </div>
+            <select id="sel-cartera-mora-movil" onchange="cambiarFiltroCarteraMoraMovil(this.value)" style="width:100%; padding:10px 12px; border:1px solid #cbd5e1; border-radius:8px; font-size:13px; font-weight:800; color:#0f172a; background:#f8fafc; box-sizing:border-box;">
+                ${opciones}
+            </select>
+        `;
+
+        const sel = document.getElementById('sel-cartera-mora-movil');
+        if (sel && window.cacheCobradoresMoraMovil.length > 0) {
+            sel.value = window.filtroCarteraMoraMovil;
+        }
+    }
+
+    if (rol === 'supervisor' && window.cacheCobradoresMoraMovil.length === 0) {
+        return { tipo: 'VACIO', cobradorId: null, idsEquipo: [], mostrarRuta: false };
+    }
+
+    const val = window.filtroCarteraMoraMovil;
+    if (val && val.startsWith('COB:')) {
+        const cid = parseInt(val.replace('COB:', ''), 10);
+        return { tipo: 'COBRADOR', cobradorId: cid, idsEquipo: [cid], mostrarRuta: false };
+    }
+    if (rol === 'supervisor' || val === 'EQUIPO') {
+        return { tipo: 'EQUIPO', cobradorId: null, idsEquipo: window.cacheCobradoresMoraMovil.map(c => c.id), mostrarRuta: true };
+    }
+    if (val === 'GLOBAL' && rol === 'gerente') {
+        return { tipo: 'GLOBAL', cobradorId: null, idsEquipo: [], mostrarRuta: true };
+    }
+    return { tipo: 'PRIVADA', cobradorId: null, idsEquipo: [], mostrarRuta: false };
+}
+
+window.cambiarFiltroCarteraMoraMovil = function(nuevoVal) {
+    window.filtroCarteraMoraMovil = nuevoVal;
+    const selCli = document.getElementById('buscador-gestion-mora-movil');
+    if (selCli) selCli.value = '';
+    window.cargarTablaGestionMoraMovil();
+};
+
+function aplicarFiltroQueryMora(query, modo) {
+    if (modo.tipo === 'PRIVADA') return query.is('cobrador_id', null);
+    if (modo.tipo === 'COBRADOR') return query.eq('cobrador_id', modo.cobradorId);
+    if (modo.tipo === 'EQUIPO') return query.in('cobrador_id', modo.idsEquipo);
+    return query; // GLOBAL
+}
 
 async function enviarSMSMoraMovil(numero, mensaje) {
     if (typeof invocarSMSDesdeMovil === 'function') {
@@ -29,7 +194,7 @@ function refrescarVistasTrasMora() {
 }
 
 // =========================================================================
-// 1. LISTADO DE CARTERA (TARJETAS MÓVILES)
+// 1. LISTADO DE CARTERA (TARJETAS MÓVILES AISLADAS POR ROL)
 // =========================================================================
 window.cargarTablaGestionMoraMovil = async function() {
     const contenedor = document.getElementById('contenedor-tabla-mora-movil');
@@ -43,18 +208,26 @@ window.cargarTablaGestionMoraMovil = async function() {
         const supa = window.supabaseClient;
         if (!supa) throw new Error("Base de datos no conectada.");
 
-        const { data: creditosActivos, error } = await supa
+        const modo = await prepararBarraFiltroMoraMovil();
+        if (modo.tipo === 'VACIO') {
+            contenedor.innerHTML = `<div style="text-align:center; padding:25px; color:#64748b; font-weight:bold;">👔 Aún no tienes cobradores asignados a tu cargo.</div>`;
+            if (selectorBuscador) selectorBuscador.innerHTML = '<option value="">Sin clientes</option>';
+            return;
+        }
+
+        let qCreds = supa
             .from('creditos')
-            .select(`id, monto_capital, total_pagar, monto_mora, saldo_pendiente, fecha_emision, tasa_interes, estado, clientes!inner(id, nombres, apellidos, cedula), historial_pagos(abono_total)`)
+            .select(`id, numero_credito_ruta, cobrador_id, monto_capital, total_pagar, monto_mora, saldo_pendiente, fecha_emision, tasa_interes, estado, clientes!inner(id, nombres, apellidos, cedula), historial_pagos(abono_total)`)
             .in('estado', ['activo', 'congelado'])
             .order('fecha_emision', { ascending: true });
+        qCreds = aplicarFiltroQueryMora(qCreds, modo);
 
+        const { data: creditosActivos, error } = await qCreds;
         if (error) throw error;
 
-        const { data: historialTodos } = await supa
-            .from('creditos')
-            .select('id, cliente_id')
-            .order('id', { ascending: true });
+        let qHist = supa.from('creditos').select('id, cliente_id').order('id', { ascending: true });
+        qHist = aplicarFiltroQueryMora(qHist, modo);
+        const { data: historialTodos } = await qHist;
 
         const mapNumCreditoLocal = {};
         if (historialTodos) {
@@ -66,12 +239,11 @@ window.cargarTablaGestionMoraMovil = async function() {
         }
 
         if (!creditosActivos || creditosActivos.length === 0) {
-            contenedor.innerHTML = `<div style="text-align:center; padding:25px; color:#10b981; font-weight:bold;">✨ Toda tu cartera está limpia. No hay créditos pendientes.</div>`;
+            contenedor.innerHTML = `<div style="text-align:center; padding:25px; color:#10b981; font-weight:bold;">✨ Cartera limpia. No hay créditos pendientes en esta vista.</div>`;
             if (selectorBuscador) selectorBuscador.innerHTML = '<option value="">🌍 TODOS LOS CLIENTES ACTIVOS</option>';
             return;
         }
 
-        // Llenar selector de clientes
         if (selectorBuscador) {
             const mapClientes = new Map();
             const clientesUnicos = [];
@@ -86,10 +258,14 @@ window.cargarTablaGestionMoraMovil = async function() {
 
             let opcionesHTML = '<option value="">🌍 TODOS LOS CLIENTES ACTIVOS</option>';
             clientesUnicos.forEach(cli => {
-                opcionesHTML += `<option value="${cli.id}">${cli.nombres.toUpperCase()} ${cli.apellidos.toUpperCase()} (${cli.cedula})</option>`;
+                opcionesHTML += `<option value="${cli.id}">${escHtmlMoraMovil(cli.nombres.toUpperCase())} ${escHtmlMoraMovil(cli.apellidos.toUpperCase())} (${escHtmlMoraMovil(cli.cedula)})</option>`;
             });
             selectorBuscador.innerHTML = opcionesHTML;
-            if (clienteSeleccionado) selectorBuscador.value = clienteSeleccionado;
+            if (clienteSeleccionado && mapClientes.has(parseInt(clienteSeleccionado, 10))) {
+                selectorBuscador.value = clienteSeleccionado;
+            } else {
+                selectorBuscador.value = '';
+            }
         }
 
         let creditosFiltrados = creditosActivos;
@@ -111,6 +287,7 @@ window.cargarTablaGestionMoraMovil = async function() {
             const nombreCliente = `${cli.nombres} ${cli.apellidos}`.toUpperCase();
             const refBancaria = `REF: ${(cli.nombres || '').charAt(0).toUpperCase()}${(cli.apellidos || '').charAt(0).toUpperCase()}-${(cli.cedula || '0000').slice(-4)}`;
             const esCongelado = cre.estado === 'congelado';
+            const idVis = (cre.cobrador_id && cre.numero_credito_ruta) ? cre.numero_credito_ruta : cre.id;
 
             const numLocal = mapNumCreditoLocal[cre.id] || 1;
             const creCif = typeof cifrarNumeroCreditoMovil === 'function' ? cifrarNumeroCreditoMovil(numLocal).toUpperCase() : '';
@@ -125,14 +302,19 @@ window.cargarTablaGestionMoraMovil = async function() {
             const saldoReal = Math.max(0, deudaTotalReal - totalAbonado);
             const tasaOriginal = parseFloat(cre.tasa_interes) || 20;
 
+            const badgeRuta = modo.mostrarRuta
+                ? `<span style="background:#f1f5f9; color:#334155; padding:2px 6px; border-radius:4px; font-size:10px; font-weight:800;">${escHtmlMoraMovil(obtenerEtiquetaCobMoraMovil(cre.cobrador_id))}</span>`
+                : '';
+
             return `
             <div style="background: white; border: 1px solid #e2e8f0; border-left: 5px solid ${esCongelado ? '#0284c7' : '#0f172a'}; border-radius: 12px; padding: 14px; margin-bottom: 12px; box-shadow: 0 2px 6px rgba(0,0,0,0.04);">
                 <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; margin-bottom: 8px;">
                     <div>
-                        <div style="font-weight: 900; font-size: 14px; color: #0f172a;">${nombreCliente}</div>
+                        <div style="font-weight: 900; font-size: 14px; color: #0f172a;">${escHtmlMoraMovil(nombreCliente)}</div>
                         <div style="margin-top: 4px; display: flex; flex-wrap: wrap; gap: 4px; align-items: center;">
-                            <span style="background: #e0f2fe; color: #0369a1; padding: 2px 6px; border-radius: 4px; font-size: 10px; font-weight: bold;">ID: ${cre.id} | ${refBancaria} | ${etiquetaCRE}</span>
+                            <span style="background: #e0f2fe; color: #0369a1; padding: 2px 6px; border-radius: 4px; font-size: 10px; font-weight: bold;">ID: ${idVis} | ${escHtmlMoraMovil(refBancaria)} | ${escHtmlMoraMovil(etiquetaCRE)}</span>
                             ${esCongelado ? '<span style="background:#e0f2fe; color:#0284c7; padding:2px 6px; border-radius:4px; font-size:10px; font-weight:bold;">🧊 CONGELADO</span>' : ''}
+                            ${badgeRuta}
                         </div>
                     </div>
                 </div>
@@ -152,7 +334,7 @@ window.cargarTablaGestionMoraMovil = async function() {
             </div>`;
         }).join('');
     } catch (error) {
-        contenedor.innerHTML = `<div style="color:#ef4444; text-align:center; padding:20px;">❌ Error: ${error.message}</div>`;
+        contenedor.innerHTML = `<div style="color:#ef4444; text-align:center; padding:20px;">❌ Error: ${escHtmlMoraMovil(error.message)}</div>`;
     }
 };
 
@@ -224,7 +406,7 @@ window.abrirPanelSancionMovil = async function(idCredito, nombreCliente, capital
                 <h3 style="margin:0; color:white; font-size:16px;">⚖️ Panel de Resolución de Cartera</h3>
                 <p style="margin:6px 0 2px 0; color:#94a3b8; font-size:11px; font-weight:bold;">ID: ${idCredito} | ${refBancaria || 'REF: N/A'}</p>
                 <p style="margin:0 0 4px 0; color:#eab308; font-weight:bold; font-size:15px;">${etiquetaCRE || 'CRE #'}</p>
-                <p style="margin:0; color:#f8fafc; font-size:13px; text-transform:uppercase;">${nombreCliente}</p>
+                <p style="margin:0; color:#f8fafc; font-size:13px; text-transform:uppercase;">${escHtmlMoraMovil(nombreCliente)}</p>
                 ${esCongelado ? '<div style="margin-top:8px; display:inline-block; background:#e0f2fe; color:#0284c7; padding:3px 10px; border-radius:20px; font-size:10px; font-weight:bold;">🧊 CUENTA CONGELADA</div>' : ''}
             </div>
             <div style="padding:14px 16px; background:#f8fafc; border-bottom:1px solid #e2e8f0; font-size:13px;">
@@ -432,7 +614,6 @@ async function ejecutarMoraManualMovil(tipo, idCredito, cantidadASumar, saldoAct
             detalle: `Mora aplicada (Móvil). Nuevo ciclo extendido por ${diasExtension} días. Vence: ${dia}/${mes}/${año}.`
         });
 
-        // 🪟 VENTANA MODERNA DE 4 BOTONES
         const nombreModal = `${credito.clientes?.nombres || ''} ${credito.clientes?.apellidos || ''}`.trim().toUpperCase();
         const canalElegido = typeof window.elegirCanalComunicacionAlpha === 'function'
             ? await window.elegirCanalComunicacionAlpha({
@@ -494,7 +675,6 @@ window.perdonarMoraEsteMesMovil = async function(idCredito, etiquetaCRE) {
             detalle: `Perdón manual (Móvil). Extendido por ${txt}. Vence: ${dia}/${mes}/${año}.`
         });
 
-        // 🪟 VENTANA MODERNA DE 4 BOTONES
         const nombreModal = `${credito.clientes?.nombres || ''} ${credito.clientes?.apellidos || ''}`.trim().toUpperCase();
         const canalElegido = typeof window.elegirCanalComunicacionAlpha === 'function'
             ? await window.elegirCanalComunicacionAlpha({
@@ -563,7 +743,6 @@ window.renovarPlazoCreditoMovil = async function(idCredito, etiquetaCRE) {
             detalle: `Renovación (Móvil) sobre $${saldoReal.toFixed(2)}. Interés: $${nuevoInteres.toFixed(2)}. Vence: ${dia}/${mes}/${año}.`
         });
 
-        // 🪟 VENTANA MODERNA DE 4 BOTONES
         const nombreModal = `${credito.clientes?.nombres || ''} ${credito.clientes?.apellidos || ''}`.trim().toUpperCase();
         const canalElegido = typeof window.elegirCanalComunicacionAlpha === 'function'
             ? await window.elegirCanalComunicacionAlpha({
@@ -668,7 +847,6 @@ window.alternarCongelamientoMovil = async function(idCredito, nuevoEstado, etiqu
         const { error } = await supa.from('creditos').update(datosGuardar).eq('id', idCredito);
         if (error) throw error;
 
-        // 🪟 VENTANA MODERNA DE 4 BOTONES
         const nombreModal = `${credito.clientes?.nombres || ''} ${credito.clientes?.apellidos || ''}`.trim().toUpperCase();
         const canalElegido = typeof window.elegirCanalComunicacionAlpha === 'function'
             ? await window.elegirCanalComunicacionAlpha({
@@ -714,7 +892,7 @@ window.verHistorialMorasMovil = async function(idCredito, nombreCliente) {
             : historial.map(h => {
                 const fecha = new Date(h.fecha_registro).toLocaleDateString('es-ES', { year: 'numeric', month: 'short', day: 'numeric' });
                 return `<div style="display:flex; justify-content:space-between; padding:10px 0; border-bottom:1px solid #e2e8f0; font-size:12px;">
-                    <div><b style="color:#0f172a; display:block;">${h.tipo_accion}</b><span style="color:#64748b; font-size:11px;">${fecha}</span></div>
+                    <div><b style="color:#0f172a; display:block;">${escHtmlMoraMovil(h.tipo_accion)}</b><span style="color:#64748b; font-size:11px;">${fecha}</span></div>
                     <b style="color:#ef4444;">$${parseFloat(h.monto_castigo).toFixed(2)}</b>
                 </div>`;
             }).join('');
@@ -728,7 +906,7 @@ window.verHistorialMorasMovil = async function(idCredito, nombreCliente) {
                     <h3 style="margin:0; color:white; font-size:15px;">📜 Historial de Castigos</h3>
                     <button onclick="document.getElementById('${idM}').remove()" style="background:none; border:none; color:#94a3b8; font-size:22px;">&times;</button>
                 </div>
-                <div style="padding:12px 16px; background:#f8fafc; border-bottom:1px solid #e2e8f0; font-size:13px;"><b>${nombreCliente}</b></div>
+                <div style="padding:12px 16px; background:#f8fafc; border-bottom:1px solid #e2e8f0; font-size:13px;"><b>${escHtmlMoraMovil(nombreCliente)}</b></div>
                 <div style="max-height:300px; overflow-y:auto; padding:8px 16px;">${cuerpo}</div>
                 <div style="padding:12px 16px; background:#f1f5f9; text-align:center;">
                     <button onclick="document.getElementById('${idM}').remove()" style="width:100%; padding:10px; background:white; border:1px solid #cbd5e1; border-radius:8px; font-weight:bold;">Cerrar</button>
@@ -799,7 +977,6 @@ window.enviarAvisoGraciaSMSMovil = async function(idCredito, nombreCliente, sald
         const diasVenc = Math.max(1, Math.round((hoyLimpiado.getTime() - limiteLimpiado.getTime()) / (1000 * 60 * 60 * 24)));
         const saldoFormateado = parseFloat(saldoActual || 0).toFixed(2);
 
-        // 🪟 VENTANA MODERNA DE 4 BOTONES (Reemplaza al confirm viejo)
         const canalElegido = typeof window.elegirCanalComunicacionAlpha === 'function'
             ? await window.elegirCanalComunicacionAlpha({
                 titulo: 'Enviar Aviso de Periodo de Gracia',
@@ -825,10 +1002,8 @@ window.enviarAvisoGraciaSMSMovil = async function(idCredito, nombreCliente, sald
         const matchCod = (etiquetaCRE || '').match(/\[(.*?)\]/);
         const cifradoFinal = (matchCod && matchCod[1]) ? ` | CRE #${matchCod[1]}` : "";
 
-        // 📲 Formato Compacto para SMS
         const msjSMS = `=== SISTEMA ALPHA (Aviso) ===\n${fechaHoraSMS}\n\n🆔 Ref: ${refLimpia}${cifradoFinal}\n👤 Cliente: ${nombreCliente}\n\nHola, este es un recordatorio automático. Le informamos que su crédito por el saldo de $${saldoFormateado}, emitido el pasado ${fEmiTxt}, ha superado su fecha límite de pago hace ${diasVenc} días.\n\n🛡️ Estado actual: PERIODO DE GRACIA.\n\nPara evitar que el sistema le aplique multas y recargos financieros, le invitamos a regularizar su cuenta. ¡Agradecemos su puntualidad!\n\n🚫 NO RESPONDER A ESTE MENSAJE AUTOMÁTICO.`;
 
-        // 💬 Formato Ejecutivo para WhatsApp
         const msjWA = `🏛️ *SISTEMA ALPHA — RECORDATORIO DE PAGO*\n📅 _${fechaHoraSMS}_\n━━━━━━━━━━━━━━━━━━━━\n🆔 *Ref:* \`${refLimpia}${cifradoFinal}\`\n👤 *Cliente:* ${nombreCliente}\n\n⏳ *AVISO DE PERIODO DE GRACIA*\nEstimado cliente, le recordamos de manera preventiva que su crédito emitido el *${fEmiTxt}* presenta un retraso de *${diasVenc} día(s)*:\n\n💰 *Saldo Pendiente:* *$${saldoFormateado}*\n🛡️ *Estado Actual:* *PERIODO DE GRACIA*\n\n✨ _Le invitamos a regularizar su cuenta cuanto antes para evitar que el sistema aplique multas y recargos financieros._\n━━━━━━━━━━━━━━━━━━━━\n🙏 ¡Agradecemos su puntualidad y confianza!\n🚫 _Mensaje automático — Por favor no responder._`;
 
         if (typeof window.enviarComunicacionAlpha === 'function') {

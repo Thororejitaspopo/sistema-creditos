@@ -315,7 +315,8 @@
         </div>
         <span style="background: #059669; color: white; padding: 7px 11px; border-radius: 10px; font-size: 11px; font-weight: 900; white-space: nowrap;">Abrir →</span>
     </div>
-
+<!-- PANEL EN VIVO DEL EQUIPO (EXCLUSIVO SUPERVISOR) -->
+    <div id="panel-equipo-supervisor-movil" style="display: none; margin: 0 20px 18px 20px;"></div>
 
     <!-- CUADRÍCULA DE ACCIÓN RÁPIDA -->
     <div class="seccion-titulo" id="sec-titulo-rapidos">Accesos Rápidos</div>
@@ -436,15 +437,15 @@
 <!-- 🔒 MOTORES MÓVILES MODULARIZADOS -->
 <script src="modulos_movil/pagos_movil.js?v=6"></script>
 <script src="modulos_movil/matriz_movil.js?v=4"></script>
-<script src="modulos_movil/gestion_mora_movil.js?v=2"></script>
+<script src="modulos_movil/gestion_mora_movil.js?v=3"></script>
 <script src="modulos_movil/creditos_movil.js?v=3"></script>
 <script src="modulos_movil/depuracion_movil.js?v=2"></script>
 <script src="modulos_movil/clientes_movil.js?v=3"></script>
 <script src="modulos_movil/gastos_movil.js?v=2"></script>
 <script src="modulos_movil/capital_movil.js?v=1"></script>
 <script src="modulos_movil/interes_movil.js?v=1"></script>
-<script src="modulos_movil/cierre_movil.js?v=2"></script>
-<script src="modulos_movil/reportes_movil.js?v=2"></script>
+<script src="modulos_movil/cierre_movil.js?v=3"></script>
+<script src="modulos_movil/reportes_movil.js?v=3"></script>
 <script src="modulos_movil/tasa_sync.js?v=1"></script>
 <script src="app.js?v=2"></script>
 <!-- Central Unificada de Comunicaciones -->
@@ -504,6 +505,117 @@
         }
     };
 
+    window.auditarCobradorDesdeInicioSupMovil = function(cobradorId, destinoModulo) {
+        const key = `COB:${cobradorId}`;
+        window.filtroCarteraCierreMovil = key;
+        window.filtroCarteraMoraMovil = key;
+        window.filtroCarteraReportesMovil = key;
+        window.abrirModulo(destinoModulo);
+    };
+
+    window.cargarDashboardSupervisorMovil = async function() {
+        const sesion = window.sesionAlpha;
+        const supa = window.supabaseClient;
+        const cont = document.getElementById('panel-equipo-supervisor-movil');
+        const lblMonto = document.getElementById('movil-dash-monto');
+        const lblSub = document.getElementById('movil-dash-subinfo');
+        if (!sesion || sesion.rol !== 'supervisor' || !supa || !cont) return;
+
+        cont.style.display = 'block';
+        cont.innerHTML = '<div style="background:white; border:1px solid #e2e8f0; border-radius:14px; padding:14px; text-align:center; color:#64748b; font-size:12px;">⏳ Sincronizando tu equipo en vivo...</div>';
+
+        try {
+            const { data: cobradores, error } = await supa
+                .from('personal')
+                .select('id, nombres, apellidos, usuario, telefono, saldo_caja, saldo_interes')
+                .eq('rol', 'cobrador')
+                .eq('estado', 'activo')
+                .eq('supervisor_id', sesion.id)
+                .order('nombres', { ascending: true });
+            if (error) throw error;
+
+            const lista = cobradores || [];
+            if (lista.length === 0) {
+                if (lblMonto) { lblMonto.innerText = '$0.00'; lblMonto.style.color = '#0f172a'; }
+                if (lblSub) { lblSub.innerText = 'Sin cobradores asignados aún'; lblSub.style.display = 'block'; }
+                cont.innerHTML = '<div style="background:white; border:1px dashed #cbd5e1; border-radius:14px; padding:16px; text-align:center; color:#64748b; font-size:12px;">👔 Gerencia todavía no te ha asignado cobradores para auditar.</div>';
+                return;
+            }
+
+            const ids = lista.map(c => c.id);
+            const iniDia = new Date(); iniDia.setHours(0, 0, 0, 0);
+            const finDia = new Date(); finDia.setHours(23, 59, 59, 999);
+
+            const [resCli, resCred, resPag] = await Promise.all([
+                supa.from('clientes').select('id, cobrador_id').in('cobrador_id', ids).neq('estado', 'inactivo'),
+                supa.from('creditos').select('id, cobrador_id, estado, valor_cuota').in('cobrador_id', ids).in('estado', ['activo', 'congelado']),
+                supa.from('historial_pagos').select('cobrador_id, abono_total').in('cobrador_id', ids).gte('fecha_pago', iniDia.toISOString()).lte('fecha_pago', finDia.toISOString())
+            ]);
+
+            const clientes = resCli.data || [];
+            const creditos = resCred.data || [];
+            const pagosHoy = resPag.data || [];
+
+            const totalHoyEquipo = pagosHoy.reduce((s, p) => s + parseFloat(p.abono_total || 0), 0);
+            const totalMetaEquipo = creditos.filter(cr => cr.estado === 'activo').reduce((s, cr) => s + parseFloat(cr.valor_cuota || 0), 0);
+
+            if (lblMonto) {
+                lblMonto.innerText = '$' + totalHoyEquipo.toFixed(2);
+                lblMonto.style.color = '#059669';
+            }
+            if (lblSub) {
+                lblSub.innerText = `🎯 Meta Equipo: $${totalMetaEquipo.toFixed(2)} • ${lista.length} cobrador(es)`;
+                lblSub.style.display = 'block';
+            }
+
+            cont.innerHTML = `
+                <div style="font-size:12px; font-weight:900; color:#0f172a; margin-bottom:10px; display:flex; justify-content:space-between; align-items:center;">
+                    <span>📋 Estado en Vivo de Tus Cobradores</span>
+                    <span style="background:#e0f2fe; color:#0369a1; padding:2px 8px; border-radius:10px; font-size:10px;">${clientes.length} Cli • ${creditos.length} Créd.</span>
+                </div>
+            ` + lista.map(c => {
+                const nCli = clientes.filter(x => x.cobrador_id == c.id).length;
+                const credsC = creditos.filter(x => x.cobrador_id == c.id);
+                const metaC = credsC.filter(x => x.estado === 'activo').reduce((s, cr) => s + parseFloat(cr.valor_cuota || 0), 0);
+                const hoyC = pagosHoy.filter(x => x.cobrador_id == c.id).reduce((s, p) => s + parseFloat(p.abono_total || 0), 0);
+
+                return `
+                    <div style="background:white; border:1px solid #e2e8f0; border-left:5px solid #0284c7; border-radius:14px; padding:13px; margin-bottom:10px; box-shadow:0 2px 6px rgba(15,23,42,0.05);">
+                        <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:6px; margin-bottom:8px;">
+                            <div>
+                                <div style="font-size:14px; font-weight:900; color:#0f172a;">🏍️ ${c.nombres} ${c.apellidos}</div>
+                                <div style="font-size:11px; color:#64748b;">@${c.usuario} • 📱 ${c.telefono || 'S/N'}</div>
+                            </div>
+                            <span style="background:#dcfce7; color:#15803d; padding:3px 8px; border-radius:8px; font-size:11px; font-weight:900;">Hoy: $${hoyC.toFixed(2)}</span>
+                        </div>
+                        <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px; margin-bottom:8px;">
+                            <div style="background:#0f172a; padding:8px 10px; border-radius:8px; border-left:3px solid #10b981;">
+                                <div style="font-size:9px; color:#94a3b8; font-weight:800;">💵 CAJA</div>
+                                <div style="font-size:14px; font-weight:900; color:#4ade80;">$${parseFloat(c.saldo_caja || 0).toFixed(2)}</div>
+                            </div>
+                            <div style="background:#0f172a; padding:8px 10px; border-radius:8px; border-left:3px solid #f59e0b;">
+                                <div style="font-size:9px; color:#94a3b8; font-weight:800;">📈 INTERÉS</div>
+                                <div style="font-size:14px; font-weight:900; color:#fbbf24;">$${parseFloat(c.saldo_interes || 0).toFixed(2)}</div>
+                            </div>
+                        </div>
+                        <div style="display:flex; gap:6px; flex-wrap:wrap; font-size:10px; font-weight:800; margin-bottom:9px;">
+                            <span style="background:#f1f5f9; color:#334155; padding:3px 7px; border-radius:6px;">👥 ${nCli} Cli.</span>
+                            <span style="background:#eff6ff; color:#1d4ed8; padding:3px 7px; border-radius:6px;">💳 ${credsC.length} Act.</span>
+                            <span style="background:#fef9c3; color:#854d0e; padding:3px 7px; border-radius:6px;">🎯 Meta: $${metaC.toFixed(2)}</span>
+                        </div>
+                        <div style="display:grid; grid-template-columns:repeat(3, 1fr); gap:6px;">
+                            <button onclick="auditarCobradorDesdeInicioSupMovil(${c.id}, 'cierre')" style="padding:7px 4px; background:#0f172a; color:white; border:none; border-radius:7px; font-size:10px; font-weight:800; cursor:pointer;">🔒 Cierre</button>
+                            <button onclick="auditarCobradorDesdeInicioSupMovil(${c.id}, 'mora')" style="padding:7px 4px; background:#0284c7; color:white; border:none; border-radius:7px; font-size:10px; font-weight:800; cursor:pointer;">⚖️ Mora</button>
+                            <button onclick="auditarCobradorDesdeInicioSupMovil(${c.id}, 'reportes')" style="padding:7px 4px; background:#475569; color:white; border:none; border-radius:7px; font-size:10px; font-weight:800; cursor:pointer;">📋 Reporte</button>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        } catch (e) {
+            cont.innerHTML = `<div style="background:#fef2f2; color:#dc2626; padding:12px; border-radius:10px; font-size:12px;">❌ ${e.message}</div>`;
+        }
+    };
+
     function aplicarMenuPorRolMovil(sesion) {
         const rol = sesion?.rol || 'gerente';
         const permitidos = PERMISOS_MOVIL[rol];
@@ -515,10 +627,12 @@
         const elDashSub = document.getElementById('movil-dash-subinfo');
         const elBtnDash = document.getElementById('movil-btn-accion-dash');
         const btnBannerRuta = document.getElementById('btn-banner-mi-ruta-cobrador');
+        const panelSup = document.getElementById('panel-equipo-supervisor-movil');
+        const btnCampana = document.getElementById('btn-campana-solicitudes-movil');
 
-        if (btnBannerRuta) {
-            btnBannerRuta.style.display = rol === 'cobrador' ? 'flex' : 'none';
-        }
+        if (btnBannerRuta) btnBannerRuta.style.display = rol === 'cobrador' ? 'flex' : 'none';
+        if (panelSup) panelSup.style.display = rol === 'supervisor' ? 'block' : 'none';
+        if (btnCampana) btnCampana.style.display = rol === 'supervisor' ? 'none' : 'inline-flex';
 
         if (rol === 'cobrador') {
             const primerNombre = String(sesion.nombres || 'Cobrador').trim().split(' ')[0];
@@ -526,6 +640,7 @@
             if (elRol) elRol.innerText = '🏍️ Cobrador de Ruta — ' + (sesion.usuario || '');
             if (elDashTit) elDashTit.innerText = '💵 Mi Caja Disponible';
             if (elBtnDash) {
+                elBtnDash.classList.remove('oculto-rol-movil');
                 elBtnDash.innerHTML = '🔄 Actualizar';
                 elBtnDash.setAttribute('onclick', 'cargarSaldoCobradorMovil()');
             }
@@ -534,10 +649,14 @@
             const primerNombre = String(sesion.nombres || 'Supervisor').trim().split(' ')[0];
             if (elSaludo) elSaludo.innerText = 'Hola, ' + primerNombre.charAt(0).toUpperCase() + primerNombre.slice(1).toLowerCase();
             if (elRol) elRol.innerText = '👔 Supervisor Auditor — ' + (sesion.usuario || '');
-            if (elDashTit) elDashTit.innerText = 'Panel de Auditoría';
-            if (elDashMonto) elDashMonto.innerText = 'Supervisión';
-            if (elDashSub) elDashSub.style.display = 'none';
-            if (elBtnDash) elBtnDash.classList.add('oculto-rol-movil');
+            if (elDashTit) elDashTit.innerText = '💵 Recaudado Hoy (Equipo)';
+            if (elDashMonto) elDashMonto.innerText = '...';
+            if (elBtnDash) {
+                elBtnDash.classList.remove('oculto-rol-movil');
+                elBtnDash.innerHTML = '🔄 Actualizar';
+                elBtnDash.setAttribute('onclick', 'cargarDashboardSupervisorMovil()');
+            }
+            window.cargarDashboardSupervisorMovil();
         }
 
         document.querySelectorAll('[data-mod-movil]').forEach(el => {
@@ -596,7 +715,6 @@
                 window.abrirModuloSolicitudesCobradorMovil();
                 return;
             }
-
             if ((modulo === 'cobradores' || modulo === 'personal') && typeof window.abrirModuloPersonalMovil === 'function') {
                 document.querySelectorAll('.nav-item').forEach(i => i.classList.remove('activo'));
                 window.abrirModuloPersonalMovil('cobradores');
@@ -609,8 +727,9 @@
             }
 
             const res = originalAbrir.apply(this, arguments);
-            if (modulo === 'inicio' && rol === 'cobrador') {
-                window.cargarSaldoCobradorMovil();
+            if (modulo === 'inicio') {
+                if (rol === 'cobrador') window.cargarSaldoCobradorMovil();
+                else if (rol === 'supervisor') window.cargarDashboardSupervisorMovil();
             }
             return res;
         };
