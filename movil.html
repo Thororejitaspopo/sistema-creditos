@@ -596,6 +596,18 @@
                 window.abrirModuloSolicitudesCobradorMovil();
                 return;
             }
+
+            if ((modulo === 'cobradores' || modulo === 'personal') && typeof window.abrirModuloPersonalMovil === 'function') {
+                document.querySelectorAll('.nav-item').forEach(i => i.classList.remove('activo'));
+                window.abrirModuloPersonalMovil('cobradores');
+                return;
+            }
+            if (modulo === 'supervisores' && typeof window.abrirModuloPersonalMovil === 'function') {
+                document.querySelectorAll('.nav-item').forEach(i => i.classList.remove('activo'));
+                window.abrirModuloPersonalMovil('supervisores');
+                return;
+            }
+
             const res = originalAbrir.apply(this, arguments);
             if (modulo === 'inicio' && rol === 'cobrador') {
                 window.cargarSaldoCobradorMovil();
